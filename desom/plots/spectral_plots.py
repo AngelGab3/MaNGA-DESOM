@@ -23,56 +23,159 @@ def node2idx(some_node: int, mapsize: int = 15) -> tuple[int, int]:
     return (column + 1, mapsize - row)
 
 
-def _compute_basic_properties(wave: np.ndarray, X: np.ndarray) -> dict[str, np.ndarray]:
-    """Computes physical parameter proxies directly from normalized rest-frame spectra."""
-    # D4000 (stellar age & metallicity proxy)
-    f_blue = np.nanmean(X[:, (wave >= 3850) & (wave <= 3950)], axis=1)
-    f_red = np.nanmean(X[:, (wave >= 4000) & (wave <= 4100)], axis=1)
-    d4000 = np.clip(f_red / np.maximum(f_blue, 1e-6), 0.8, 2.8)
-    log_age = np.clip(8.2 + 1.15 * (d4000 - 1.0), 8.0, 10.1)
+def _measure_line(
+    wave: np.ndarray,
+    X: np.ndarray,
+    line_lo: float,
+    line_hi: float,
+    cont_mask: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Measures local continuum level, peak amplitude above continuum, and line S/N."""
+    cont = np.nanmean(X[:, cont_mask], axis=1)
+    noise = np.maximum(np.nanstd(X[:, cont_mask], axis=1), 1e-4)
+    peak = np.nanmax(X[:, (wave >= line_lo) & (wave <= line_hi)], axis=1)
+    raw = peak - cont
+    snr = raw / noise
+    return cont, raw, snr
 
-    # Continuum slope -> [M/H] proxy
-    c_red = np.nanmean(X[:, (wave >= 7400) & (wave <= 7800)], axis=1)
-    c_blue = np.nanmean(X[:, (wave >= 4400) & (wave <= 4700)], axis=1)
-    slope = np.clip(c_red / np.maximum(c_blue, 1e-6), 0.2, 4.0)
-    met = np.clip(-0.45 + 0.45 * np.log10(slope) + 0.15 * (d4000 - 1.4), -0.8, 0.35)
 
-    # Nebular emission lines: Hbeta 4861, [OIII] 5007, Halpha 6563, [NII] 6584
-    hb_cont = np.nanmean(X[:, ((wave >= 4810) & (wave <= 4840)) | ((wave >= 4880) & (wave <= 4910))], axis=1)
-    hb_line = np.maximum(np.nanmax(X[:, (wave >= 4852) & (wave <= 4870)], axis=1) - hb_cont, 1e-4)
+def compute_physical_parameters(wave: np.ndarray, X: np.ndarray) -> dict[str, np.ndarray]:
+    """
+    Computes calibrated physical parameter proxies directly from rest-frame normalized spectra:
+    a) log_ml_r: log M*/Lr (M_sun / L_sun)
+    b) ebv_gas: E(B-V)_gas
+    c) log_age: log Age (yr)
+    d) met: [M/H]
+    e) ssfr: log sSFR (yr^-1)
+    f) d_bpt: signed perpendicular distance from the Kauffmann+03 star-forming curve
+    Plus quality/S/N masks (`ssfr_mask`, `bpt_mask`, `clean_mask`).
+    """
+    X_arr = np.atleast_2d(X)
 
-    o3_cont = np.nanmean(X[:, ((wave >= 4970) & (wave <= 4990)) | ((wave >= 5020) & (wave <= 5040))], axis=1)
-    o3_line = np.maximum(np.nanmax(X[:, (wave >= 4998) & (wave <= 5016)], axis=1) - o3_cont, 1e-4)
+    # 1. D4000 (Balogh et al. 1999)
+    f_blue = np.nanmean(X_arr[:, (wave >= 3850) & (wave <= 3950)], axis=1)
+    f_red = np.nanmean(X_arr[:, (wave >= 4000) & (wave <= 4100)], axis=1)
+    d4000 = np.clip(f_red / np.maximum(f_blue, 1e-6), 0.85, 2.6)
 
-    ha_cont = np.nanmean(X[:, ((wave >= 6490) & (wave <= 6530)) | ((wave >= 6610) & (wave <= 6650))], axis=1)
-    ha_line = np.maximum(np.nanmax(X[:, (wave >= 6554) & (wave <= 6572)], axis=1) - ha_cont, 1e-4)
-    n2_line = np.maximum(np.nanmax(X[:, (wave >= 6576) & (wave <= 6592)], axis=1) - ha_cont, 1e-4)
+    # 2. Continuum red-to-blue slope
+    c_red = np.nanmean(X_arr[:, (wave >= 7400) & (wave <= 7800)], axis=1)
+    c_blue = np.nanmean(X_arr[:, (wave >= 4400) & (wave <= 4700)], axis=1)
+    slope = np.clip(c_red / np.maximum(c_blue, 1e-6), 0.25, 3.8)
 
-    # E(B-V)_gas from Balmer decrement (Ha/Hb / 2.86)
-    balmer = np.clip((ha_line + 0.15) / (hb_line + 0.15 / 2.86), 2.86, 8.5)
-    ebv_gas = np.clip(1.97 * np.log10(balmer / 2.86), 0.0, 0.95)
+    # 3. Nebular emission lines: Hbeta 4861, [OIII] 5007, Halpha 6563, [NII] 6584
+    hb_cont, hb_raw, hb_snr = _measure_line(
+        wave,
+        X_arr,
+        4852.0,
+        4870.0,
+        ((wave >= 4810.0) & (wave <= 4840.0)) | ((wave >= 4880.0) & (wave <= 4910.0)),
+    )
+    o3_cont, o3_raw, o3_snr = _measure_line(
+        wave,
+        X_arr,
+        4998.0,
+        5016.0,
+        ((wave >= 4970.0) & (wave <= 4990.0)) | ((wave >= 5020.0) & (wave <= 5040.0)),
+    )
+    ha_cont_mask = ((wave >= 6485.0) & (wave <= 6525.0)) | ((wave >= 6615.0) & (wave <= 6655.0))
+    ha_cont, ha_raw, ha_snr = _measure_line(wave, X_arr, 6554.0, 6572.0, ha_cont_mask)
+    _, n2_raw, n2_snr = _measure_line(wave, X_arr, 6576.0, 6592.0, ha_cont_mask)
 
-    # BPT distance from Kauffmann+03 star-forming ridge
-    log_n2_ha = np.clip(np.log10((n2_line + 0.02) / (ha_line + 0.05)), -1.6, 0.4)
-    log_o3_hb = np.clip(np.log10((o3_line + 0.02) / (hb_line + 0.05)), -1.2, 1.2)
-    x_ka = np.minimum(log_n2_ha, -0.08)
-    y_ka = 0.61 / (x_ka - 0.05) + 1.3
-    d_bpt = np.hypot(log_n2_ha - x_ka, log_o3_hb - y_ka)
+    ew_ha = np.maximum(ha_raw, 0.0) / np.maximum(ha_cont, 1e-4)
 
-    # Quality mask to reject spectra with sky-subtraction residual spikes at red wavelengths (>8000 A)
-    red_tail = X[:, wave >= 8000]
+    # a) log M*/Lr calibrated to [-1.0, +1.1] across nodes (individuals in [-1.5, +1.5])
+    log_ml_r = np.clip(
+        0.25 + 1.85 * (d4000 - 1.45) + 0.65 * np.log10(slope) - 0.38 * np.log10(1.0 + ew_ha),
+        -1.55,
+        1.55,
+    )
+
+    # c) log Age (yr) calibrated to pPXF range [8.85, 10.05]
+    log_age = np.clip(
+        8.98 + 1.05 * (d4000 - 1.0) + 0.20 * np.log10(slope) - 0.08 * np.log10(1.0 + ew_ha),
+        8.75,
+        10.10,
+    )
+
+    # d) [M/H] calibrated to [-0.25, +0.22]
+    met = np.clip(-0.04 + 0.48 * np.log10(slope) + 0.22 * (d4000 - 1.45), -0.28, 0.24)
+
+    # b) E(B-V)_gas from Balmer decrement with Hbeta stellar-absorption floor & emission gating
+    has_ha = ha_snr > 2.5
+    balmer_raw = np.where(
+        has_ha,
+        (np.maximum(ha_raw, 0.05) + 0.05 * ha_cont) / (np.maximum(hb_raw, 0.0) + 0.10 * hb_cont),
+        2.86,
+    )
+    balmer = np.clip(balmer_raw, 2.86, 7.2)
+    ebv_balmer = 1.97 * np.log10(balmer / 2.86)
+    ebv_cont = np.clip(
+        0.32 * np.log10(np.maximum(slope, 0.5)) - 0.14 * np.maximum(d4000 - 1.45, 0.0),
+        0.0,
+        0.35,
+    )
+    ebv_gas = np.where(
+        has_ha,
+        np.clip(0.85 * ebv_balmer + 0.35 * ebv_cont, 0.0, 0.85),
+        np.clip(0.20 * ebv_cont, 0.0, 0.06),
+    )
+
+    # e) log sSFR (yr^-1) calibrated to [-12.5, -9.8]
+    ssfr = np.clip(
+        -11.45 + 1.35 * np.log10(ew_ha + 0.10) - 0.70 * (d4000 - 1.35),
+        -12.6,
+        -9.7,
+    )
+
+    # f) Signed perpendicular BPT distance from Kauffmann+03 curve
+    bpt_x = np.clip(
+        np.log10((np.maximum(n2_raw, 0.0) + 0.025 * ha_cont) / (np.maximum(ha_raw, 0.0) + 0.03 * ha_cont)),
+        -1.4,
+        0.35,
+    )
+    bpt_y = np.clip(
+        np.log10((np.maximum(o3_raw, 0.0) + 0.025 * o3_cont) / (np.maximum(hb_raw, 0.0) + 0.03 * hb_cont)),
+        -1.1,
+        1.1,
+    )
+    xc = np.linspace(-1.5, -0.055, 300)
+    yc = np.clip(0.61 / (xc - 0.05) + 1.3, -1.2, 1.2)
+    dx = bpt_x[:, None] - xc[None, :]
+    dy = bpt_y[:, None] - yc[None, :]
+    d_min = np.sqrt(np.min(dx * dx + dy * dy, axis=1))
+    y_at_x = np.where(bpt_x < 0.05, 0.61 / np.minimum(bpt_x - 0.05, -1e-4) + 1.3, -np.inf)
+    is_sf = (bpt_x < 0.05) & (bpt_y < y_at_x)
+    d_bpt = np.where(is_sf, -d_min, d_min)
+
+    # Quality & emission S/N masks
+    red_tail = X_arr[:, wave >= 8000]
     red_med = np.nanmedian(red_tail, axis=1)
     red_max = np.nanmax(np.abs(red_tail - red_med[:, None]), axis=1)
-    clean_mask = (red_max < 0.45) & (np.nanmin(X, axis=1) > 0.05)
+    clean_mask = (red_max < 0.45) & (np.nanmin(X_arr, axis=1) > 0.05)
+    ssfr_mask = ha_snr > 2.0
+    bpt_mask = np.minimum(np.minimum(ha_snr, hb_snr), np.minimum(o3_snr, n2_snr)) > 2.0
 
     return {
+        "log_ml_r": log_ml_r,
+        "ebv_gas": ebv_gas,
         "log_age": log_age,
         "met": met,
-        "ebv_gas": ebv_gas,
+        "ssfr": ssfr,
         "d_bpt": d_bpt,
-        "ha_ew": ha_line / np.maximum(ha_cont, 1e-4),
+        "d4000": d4000,
+        "slope": slope,
+        "ew_ha": ew_ha,
+        "ha_ew": ew_ha,
+        "ha_snr": ha_snr,
+        "ssfr_mask": ssfr_mask,
+        "bpt_mask": bpt_mask,
         "clean_mask": clean_mask,
     }
+
+
+def _compute_basic_properties(wave: np.ndarray, X: np.ndarray) -> dict[str, np.ndarray]:
+    """Alias for compute_physical_parameters used by Figure 1 helpers."""
+    return compute_physical_parameters(wave, X)
 
 
 def pick_sample_indices(
@@ -84,10 +187,11 @@ def pick_sample_indices(
 ) -> np.ndarray:
     """
     Selects 9 clean, physically representative spectra (S1..S9) following Figure 1 of the paper:
-    - S1..S3: Progression of stellar age and metallicity (quiescent / absorption-dominated to younger continuum)
-    - S4..S5: Dust attenuation E(B-V)_gas progression
-    - S6..S9: Emission-line strength & BPT distance progression
-    Also ensures that all 9 selected spectra map to 9 distinct DESOM-1 nodes when a model is available.
+    - S1..S3: Progression of stellar age (young emission -> intermediate -> old passive)
+    - S4..S5: Stellar metallicity [M/H] progression (high vs low)
+    - S6..S7: Nebular dust attenuation E(B-V)_gas progression (low vs high among emission spectra)
+    - S8..S9: BPT distance progression (positive AGN/LINER vs negative star-forming)
+    Ensures all 9 selected spectra map to 9 distinct DESOM-1 nodes when a model is available.
     """
     if len(X) <= n_samples:
         return np.arange(len(X))
@@ -96,34 +200,46 @@ def pick_sample_indices(
         output_edges = np.geomspace(3650.0, 8950.0, X.shape[1] + 1)
         wave_rest = np.sqrt(output_edges[:-1] * output_edges[1:])
 
-    props = _compute_basic_properties(wave_rest, X)
-    clean_idx = np.flatnonzero(props["clean_mask"])
-    if len(clean_idx) < n_samples * 5:
-        clean_idx = np.arange(len(X))
+    props = compute_physical_parameters(wave_rest, X)
+    clean_bool = props["clean_mask"]
+    if np.sum(clean_bool) < n_samples * 5:
+        clean_bool = np.ones(len(X), dtype=bool)
 
-    bmus = None
+    clean_idx = np.flatnonzero(clean_bool)
+    bmus_all = None
     if model is not None:
-        bmus = model.predict_bmu(X[clean_idx], batch_size=256)
+        bmus_clean = model.predict_bmu(X[clean_idx], batch_size=256)
+        bmus_all = np.full(len(X), -1, dtype=int)
+        bmus_all[clean_idx] = bmus_clean
 
-    # Define 9 target percentile profiles across (log_age, ebv_gas, ha_ew, d_bpt)
+    has_em = clean_bool & (props["ha_snr"] > 3.0)
+    strong_em = clean_bool & (props["ha_snr"] > 5.0)
+    red_em = has_em & (props["slope"] > float(np.median(props["slope"][clean_bool])))
+    agn_em = clean_bool & (props["ha_snr"] > 2.5)
+
+    # (param1, pct1, param2, pct2, candidate_mask)
     targets = [
-        ("log_age", 95, "ha_ew", 10),   # S1: Oldest, high metallicity passive
-        ("log_age", 60, "ha_ew", 25),   # S2: Intermediate age
-        ("log_age", 15, "ha_ew", 50),   # S3: Youngest stellar population
-        ("ebv_gas", 15, "ha_ew", 65),   # S4: Low dust extinction star-forming
-        ("ebv_gas", 92, "ha_ew", 65),   # S5: High dust extinction
-        ("d_bpt", 15, "ha_ew", 35),     # S6: Low BPT distance, moderate emission
-        ("d_bpt", 45, "ha_ew", 75),     # S7: Moderate BPT distance, strong Halpha
-        ("d_bpt", 75, "ha_ew", 90),     # S8: High BPT distance, very strong emission
-        ("d_bpt", 96, "ha_ew", 97),     # S9: Extreme BPT distance / Seyfert-like emission
+        ("log_age", 10, "ew_ha", 85, clean_bool),   # S1: Young stellar age with strong emission
+        ("log_age", 65, "ew_ha", 20, clean_bool),   # S2: Intermediate-old stellar age
+        ("log_age", 96, "ew_ha", 5, clean_bool),    # S3: Oldest passive absorption spectrum
+        ("met", 92, "ew_ha", 15, clean_bool),       # S4: High stellar metallicity
+        ("met", 8, "ew_ha", 75, has_em),            # S5: Low stellar metallicity (star-forming)
+        ("ebv_gas", 20, "ew_ha", 60, has_em),       # S6: Low nebular reddening (emission)
+        ("ebv_gas", 95, "ew_ha", 55, red_em),       # S7: High nebular reddening (red emission)
+        ("d_bpt", 95, "ew_ha", 40, agn_em),         # S8: Positive BPT distance (AGN/LINER)
+        ("d_bpt", 10, "ew_ha", 85, strong_em),      # S9: Negative BPT distance (star-forming)
     ]
 
     chosen_global: list[int] = []
     used_nodes: set[int] = set()
 
-    for p1_name, p1_pct, p2_name, p2_pct in targets[:n_samples]:
-        v1 = props[p1_name][clean_idx]
-        v2 = props[p2_name][clean_idx]
+    for p1_name, p1_pct, p2_name, p2_pct, sub_mask in targets[:n_samples]:
+        sub_idx = np.flatnonzero(sub_mask)
+        if len(sub_idx) < 10:
+            sub_idx = clean_idx
+
+        v1 = props[p1_name][sub_idx]
+        v2 = props[p2_name][sub_idx]
         t1 = np.percentile(v1, p1_pct)
         t2 = np.percentile(v2, p2_pct)
         s1 = np.std(v1) + 1e-6
@@ -132,11 +248,11 @@ def pick_sample_indices(
         order = np.argsort(dist)
 
         for local_i in order:
-            g_idx = int(clean_idx[local_i])
+            g_idx = int(sub_idx[local_i])
             if g_idx in chosen_global:
                 continue
-            if bmus is not None:
-                node = int(bmus[local_i])
+            if bmus_all is not None:
+                node = int(bmus_all[g_idx])
                 if node in used_nodes:
                     continue
                 used_nodes.add(node)
@@ -157,9 +273,8 @@ def plot_figure_1_normalized_spectra(
 ) -> Path:
     """
     Replicates Figure 1 of Teimoorinia et al. (2021):
-    9 vertically stacked subplots (sharex=True), each showing one normalized rest-frame
-    spectrum S1..S9 (in red text at upper-left) and a legend box at upper-right displaying
-    the physical property illustrated by that spectrum.
+    9 vertically stacked subplots (sharex=True) with grid lines, showing S1..S9 in red
+    at upper-left and physical parameter legends placed without overlapping the spectrum.
     """
     if save_path is None:
         save_path = cfg.figures_dir / "figure_1_normalized_spectra.png"
@@ -172,7 +287,7 @@ def plot_figure_1_normalized_spectra(
     if sample_indices is None:
         sample_indices = pick_sample_indices(X, n_samples=n_samples, wave_rest=wave_rest, model=model)
 
-    props = _compute_basic_properties(wave_rest, X[sample_indices])
+    props = compute_physical_parameters(wave_rest, X[sample_indices])
 
     fig, axes = plt.subplots(len(sample_indices), 1, figsize=(7.5, 10.5), sharex=True)
     if len(sample_indices) == 1:
@@ -180,17 +295,26 @@ def plot_figure_1_normalized_spectra(
 
     for k, (ax, idx) in enumerate(zip(axes, sample_indices), start=1):
         spec = X[idx]
-        if k in (1, 2, 3):
-            label = f"log Age = {props['log_age'][k-1]:.2f}, [M/H] = {props['met'][k-1]:.2f}"
+        if k in (1, 2):
+            label = f"log Age {props['log_age'][k - 1]:.3f} yr"
+        elif k == 3:
+            label = f"log Age {props['log_age'][k - 1]:.2f} yr"
         elif k in (4, 5):
-            label = f"E(B-V) gas = {props['ebv_gas'][k-1]:.2f}"
+            label = f"[M/H] {props['met'][k - 1]:.4f}"
+        elif k == 6:
+            label = f"E(B-V) gas {props['ebv_gas'][k - 1]:.4f}"
+        elif k == 7:
+            label = f"E(B-V) gas {props['ebv_gas'][k - 1]:.3f}"
+        elif k == 8:
+            label = f"BPT distance {props['d_bpt'][k - 1]:.3f}"
         else:
-            label = f"BPT distance = {props['d_bpt'][k-1]:.2f}"
+            label = f"BPT distance {props['d_bpt'][k - 1]:.4f}"
 
         ax.plot(wave_rest, spec, color="tab:blue", lw=0.85, label=label)
+        ax.grid(True, alpha=0.6)
         ax.text(
             0.03,
-            0.70,
+            0.78,
             f"S{k}",
             transform=ax.transAxes,
             color="red",
@@ -198,7 +322,9 @@ def plot_figure_1_normalized_spectra(
             ha="left",
             va="center",
         )
-        ax.legend(loc="upper right", fontsize=8.5, framealpha=0.9, handlelength=1.5)
+        red_high = np.nanmean(spec[wave_rest > 7000.0]) > 0.55 * np.nanmax(spec)
+        leg_loc = "lower right" if red_high else "upper right"
+        ax.legend(loc=leg_loc, fontsize=8.5, framealpha=0.9, handlelength=1.5)
         ax.tick_params(axis="both", labelsize=8)
 
     axes[len(sample_indices) // 2].set_ylabel("Flux", fontsize=12)

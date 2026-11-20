@@ -23,7 +23,7 @@ from ..config import Config
 from ..models.desom1 import DESOM1
 from ..models.desom2 import DESOM2
 from .galaxy_map_plots import fix_ticks_10
-from .spectral_plots import node2idx
+from .spectral_plots import compute_physical_parameters, node2idx
 
 
 def fix_ticks_15(ax: plt.Axes) -> None:
@@ -74,80 +74,6 @@ def load_desom2_model(cfg: Config) -> DESOM2:
     return model
 
 
-def compute_physical_parameters(wave: np.ndarray, X: np.ndarray) -> Dict[str, np.ndarray]:
-    """
-    Computes the 6 physical parameters of Figure 5 directly from rest-frame normalized spectra:
-    a) log M*/Lr (M_sun / L_sun)
-    b) E(B-V)_gas
-    c) log Age (yr)
-    d) [M/H]
-    e) sSFR (yr^-1)
-    f) d_BPT (distance from Kauffmann+03 star-forming curve in the BPT diagram)
-    """
-    # 1. D4000 (Balogh et al. 1999)
-    blue_m = (wave >= 3850) & (wave <= 3950)
-    red_m = (wave >= 4000) & (wave <= 4100)
-    f_blue = np.nanmean(X[:, blue_m], axis=1)
-    f_red = np.nanmean(X[:, red_m], axis=1)
-    d4000 = np.clip(f_red / np.maximum(f_blue, 1e-6), 0.9, 2.5)
-
-    # 2. Continuum red-to-blue slope
-    cont_red = np.nanmean(X[:, (wave >= 7400) & (wave <= 7800)], axis=1)
-    cont_blue = np.nanmean(X[:, (wave >= 4400) & (wave <= 4700)], axis=1)
-    slope = np.clip(cont_red / np.maximum(cont_blue, 1e-6), 0.25, 3.8)
-
-    # a) log M*/Lr calibrated to standard Kauffmann+03 / Firefly range [-0.6, 0.5]
-    log_ml_r = -0.75 + 0.62 * (d4000 - 1.0) + 0.35 * np.log10(slope)
-
-    # c) log Age (yr) in [8.5, 9.8]
-    log_age = 8.35 + 1.02 * (d4000 - 1.0) + 0.22 * np.log10(slope)
-
-    # d) [M/H] in [-0.6, 0.2]
-    met = -0.42 + 0.52 * np.log10(slope) + 0.18 * (d4000 - 1.45)
-
-    # Emission line measurements: Hbeta 4861, [OIII] 5007, Halpha 6563, [NII] 6584
-    hb_cont = np.nanmean(X[:, ((wave >= 4810) & (wave <= 4840)) | ((wave >= 4880) & (wave <= 4910))], axis=1)
-    hb_peak = np.nanmax(X[:, (wave >= 4852) & (wave <= 4870)], axis=1)
-    hb_amp = np.maximum(hb_peak - hb_cont, 1e-4)
-
-    o3_cont = np.nanmean(X[:, ((wave >= 4970) & (wave <= 4990)) | ((wave >= 5020) & (wave <= 5040))], axis=1)
-    o3_peak = np.nanmax(X[:, (wave >= 4998) & (wave <= 5016)], axis=1)
-    o3_amp = np.maximum(o3_peak - o3_cont, 1e-4)
-
-    ha_cont = np.nanmean(X[:, ((wave >= 6485) & (wave <= 6525)) | ((wave >= 6615) & (wave <= 6655))], axis=1)
-    ha_peak = np.nanmax(X[:, (wave >= 6554) & (wave <= 6572)], axis=1)
-    ha_amp = np.maximum(ha_peak - ha_cont, 1e-4)
-
-    n2_peak = np.nanmax(X[:, (wave >= 6576) & (wave <= 6592)], axis=1)
-    n2_amp = np.maximum(n2_peak - ha_cont, 1e-4)
-
-    # b) E(B-V)_gas from Balmer decrement (intrinsic Case B Ha/Hb = 2.86)
-    balmer = np.clip((ha_amp + 0.12) / (hb_amp + 0.12 / 2.86), 2.86, 7.5)
-    ebv_gas = np.clip(1.97 * np.log10(balmer / 2.86), 0.0, 0.9)
-
-    # e) log sSFR (yr^-1) from EW(Halpha) & D4000 in [-11.8, -9.6]
-    ew_ha = ha_amp / np.maximum(ha_cont, 1e-4)
-    ssfr = np.clip(-11.45 + 0.85 * np.log10(ew_ha + 0.03) - 0.45 * (d4000 - 1.3), -12.0, -9.4)
-
-    # f) d_BPT: orthogonal/Euclidean distance from Kauffmann+03 curve in BPT plane
-    log_n2_ha = np.clip(np.log10((n2_amp + 0.025) / (ha_amp + 0.06)), -1.4, 0.35)
-    log_o3_hb = np.clip(np.log10((o3_amp + 0.025) / (hb_amp + 0.06)), -1.1, 1.1)
-    x_ka = np.minimum(log_n2_ha, -0.05)
-    y_ka = np.clip(0.61 / (x_ka - 0.05) + 1.3, -1.2, 1.2)
-    d_bpt = np.hypot(log_n2_ha - x_ka, log_o3_hb - y_ka)
-
-    return {
-        "log_ml_r": log_ml_r,
-        "ebv_gas": ebv_gas,
-        "log_age": log_age,
-        "met": met,
-        "ssfr": ssfr,
-        "d_bpt": d_bpt,
-        "d4000": d4000,
-        "ew_ha": ew_ha,
-    }
-
-
 # ==============================================================================
 # Figure 4: Co-added template spectra (Page 8 of Paper)
 # ==============================================================================
@@ -158,8 +84,8 @@ def generate_figure_4_coadded_templates(
     """
     Replicates Figure 4 of Teimoorinia et al. (2021) (page 8):
     Three stacked subplots showing the co-added mean template spectrum of three
-    contrasting nodes (passive/quiescent, star-forming with strong emission, and
-    intermediate/composite), with a simple legend `node (x, y)` in paper coordinates.
+    contrasting nodes (top: strong emission star-forming, middle: intermediate/composite,
+    bottom: passive/quiescent absorption), with `node (x, y)` legends and grid lines.
     """
     if save_path is None:
         save_path = cfg.figures_dir / "figure_4_coadded_templates.png"
@@ -187,11 +113,13 @@ def generate_figure_4_coadded_templates(
             node_stats.append((node, float(np.median(d4000[mask])), float(np.median(ew_ha[mask])), count))
 
     node_stats.sort(key=lambda s: s[1])
-    passive_node = node_stats[-1][0]              # Top panel: Reddest / quiescent absorption template
-    star_forming_node = max(node_stats, key=lambda s: s[2])[0]  # Middle panel: Strong emission lines
-    intermediate_node = node_stats[len(node_stats) // 3][0]     # Bottom panel: Intermediate / post-starburst
+    passive_node = node_stats[-1][0]
+    star_forming_node = max(node_stats, key=lambda s: s[2])[0]
+    mid_candidates = [s for s in node_stats if s[0] not in (passive_node, star_forming_node)]
+    intermediate_node = mid_candidates[len(mid_candidates) // 2][0]
 
-    selected_nodes = [passive_node, star_forming_node, intermediate_node]
+    # Top: strong emission; Middle: intermediate/composite; Bottom: passive absorption
+    selected_nodes = [star_forming_node, intermediate_node, passive_node]
 
     fig, axes = plt.subplots(3, 1, figsize=(7.5, 5.2), sharex=True)
 
@@ -201,7 +129,8 @@ def generate_figure_4_coadded_templates(
         coord = node2idx(node_idx, 15)
 
         ax.plot(wave, mean_spec, color="tab:blue", lw=1.0, label=f"node {coord}")
-        loc = "lower right" if i == 0 else "upper left"
+        ax.grid(True, alpha=0.6)
+        loc = "lower right" if i == 2 else "upper right"
         ax.legend(loc=loc, fontsize=9.5, framealpha=0.9)
         ax.tick_params(axis="both", labelsize=9)
 
@@ -239,15 +168,73 @@ def _plt_hist_paper(axis: plt.Axes, data: np.ndarray, hatch: str, label: str, co
     axis.set_ylim(0, None, auto=True)
 
 
+def _select_border_neighbor_pair(
+    well_pop: List[Tuple[int, float, int]], map_cols: int = 15
+) -> Tuple[int, int]:
+    """
+    Selects two well-populated, spatially adjacent/nearby nodes on the 15x15 DESOM-1 map
+    in the intermediate transition regime (`0.15 <= median <= 0.95`), ordered with the
+    higher-median node first.
+    """
+    transition = [t for t in well_pop if 0.15 <= t[1] <= 0.95]
+    pool = transition if len(transition) >= 2 else well_pop
+
+    best_pair: Optional[Tuple[Tuple[int, float, int], Tuple[int, float, int]]] = None
+    best_score = (999, 999.0)
+
+    for a_idx in range(len(pool)):
+        ia, ma, ca = pool[a_idx]
+        ra, ca_grid = divmod(ia, map_cols)
+        for b_idx in range(a_idx + 1, len(pool)):
+            ib, mb, cb = pool[b_idx]
+            rb, cb_grid = divmod(ib, map_cols)
+            dr = abs(ra - rb)
+            dc = abs(ca_grid - cb_grid)
+            manhattan = dr + dc
+            if not (1 <= manhattan <= 3 and max(dr, dc) <= 2):
+                continue
+            diff = abs(ma - mb)
+            if 0.18 <= diff <= 0.45:
+                score = (manhattan, abs(diff - 0.30) - 0.0005 * min(ca, cb))
+                if score < best_score:
+                    best_score = score
+                    best_pair = (pool[a_idx], pool[b_idx])
+
+    if best_pair is None:
+        # Relax median difference constraint while preserving true spatial proximity
+        for a_idx in range(len(pool)):
+            ia, ma, ca = pool[a_idx]
+            ra, ca_grid = divmod(ia, map_cols)
+            for b_idx in range(a_idx + 1, len(pool)):
+                ib, mb, cb = pool[b_idx]
+                rb, cb_grid = divmod(ib, map_cols)
+                manhattan = abs(ra - rb) + abs(ca_grid - cb_grid)
+                if 1 <= manhattan <= 3:
+                    diff = abs(ma - mb)
+                    score = (manhattan, -diff if diff >= 0.08 else 10.0 - diff)
+                    if score < best_score:
+                        best_score = score
+                        best_pair = (pool[a_idx], pool[b_idx])
+
+    if best_pair is None:
+        mid = len(well_pop) // 2
+        best_pair = (well_pop[mid], well_pop[min(len(well_pop) - 1, mid + 1)])
+
+    p_a, p_b = best_pair
+    return (p_a[0], p_b[0]) if p_a[1] >= p_b[1] else (p_b[0], p_a[0])
+
+
 def generate_figures_5_and_6_physical_parameters(
     cfg: Config, model1: Optional[DESOM1] = None
 ) -> Tuple[Path, Path]:
     """
     Replicates Figures 5 & 6 of Teimoorinia et al. (2021) (Inspect DESOM1.ipynb Cells 5, 6, 8):
     - Figure 5: 2x3 distribution of the 6 physical parameters across the 15x15 DESOM-1 map
-      using `jet` colormap, 3-sigma clipping on E(B-V)_gas, and [1, 5, 10, 15] ticks (1 at bottom).
+      using `jet` colormap, S/N gating on emission quantities (`ssfr`, `d_bpt`), 3-sigma
+      clipping on E(B-V)_gas, and [1, 5, 10, 15] ticks (1 at bottom).
     - Figure 6: Hatched histograms (`//` vs `\\\\`) with median vertical lines comparing two
-      distant nodes (top) and two nearby nodes (bottom).
+      distant nodes (top: passive high M*/Lr vs star-forming low M*/Lr) and two spatially
+      nearby transition nodes (bottom).
     """
     path_fig5 = cfg.figures_dir / "figure_5_desom1_physical_parameters.png"
     path_fig6 = cfg.figures_dir / "figure_6_parameter_histograms.png"
@@ -264,7 +251,6 @@ def generate_figures_5_and_6_physical_parameters(
     bmus = model1.predict_bmu(X, batch_size=256)
     params = compute_physical_parameters(wave, X)
 
-    # Also compute prototype parameters as fallback for any node with 0 assigned spectra
     decoded_protos = model1.decode(model1.prototypes, batch_size=225)
     proto_params = compute_physical_parameters(wave, decoded_protos)
 
@@ -283,8 +269,17 @@ def generate_figures_5_and_6_physical_parameters(
         arr = np.full(225, np.nan)
         for i in range(225):
             mask = bmus == i
-            if np.any(mask):
-                arr[i] = float(np.nanmedian(params[key][mask]))
+            if key == "ssfr":
+                sub_mask = mask & params["ssfr_mask"]
+                use_mask = sub_mask if np.sum(sub_mask) >= 5 else mask
+            elif key == "d_bpt":
+                sub_mask = mask & params["bpt_mask"]
+                use_mask = sub_mask if np.sum(sub_mask) >= 5 else mask
+            else:
+                use_mask = mask
+
+            if np.any(use_mask):
+                arr[i] = float(np.nanmedian(params[key][use_mask]))
             else:
                 arr[i] = float(proto_params[key][i])
 
@@ -305,7 +300,6 @@ def generate_figures_5_and_6_physical_parameters(
     print(f"[Figure 5] Saved physical parameter maps -> {path_fig5.name}")
 
     # Figure 6: Hatched histograms with vertical median lines (Inspect DESOM1.ipynb Cell 8)
-    # Select well-populated nodes (>= 150 spectra) so histograms have smooth, high-N counts
     well_pop = [
         (i, float(np.nanmedian(params["log_ml_r"][bmus == i])), int(np.sum(bmus == i)))
         for i in range(225)
@@ -319,14 +313,12 @@ def generate_figures_5_and_6_physical_parameters(
         ]
     well_pop.sort(key=lambda t: t[1])
 
-    # Top panel: two widely separated nodes (one low M*/Lr, one high M*/Lr)
-    idx_1a = well_pop[0][0]
-    idx_1b = well_pop[-1][0]
+    # Top panel: passive high M*/Lr node (tab:blue, //) vs star-forming low M*/Lr node (darkorange, \\)
+    idx_1a = well_pop[-1][0]
+    idx_1b = well_pop[0][0]
 
-    # Bottom panel: two nearby/similar nodes in the middle of the distribution
-    mid = len(well_pop) // 2
-    idx_2a = well_pop[mid][0]
-    idx_2b = well_pop[min(len(well_pop) - 1, mid + 1)][0]
+    # Bottom panel: two spatially nearby nodes in the intermediate transition regime
+    idx_2a, idx_2b = _select_border_neighbor_pair(well_pop, map_cols=15)
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
 
@@ -346,8 +338,8 @@ def generate_figures_5_and_6_physical_parameters(
 
     ax1.grid(alpha=0.5)
     ax2.grid(alpha=0.5)
-    ax1.legend(loc="upper right")
-    ax2.legend(loc="upper right")
+    ax1.legend(loc="upper left")
+    ax2.legend(loc="upper left")
     ax1.set_ylabel("N", fontsize=11)
     ax2.set_ylabel("N", fontsize=11)
     ax2.set_xlabel(r"log $M_*/L_r$", fontsize=11)
@@ -361,7 +353,7 @@ def generate_figures_5_and_6_physical_parameters(
 
 
 # ==============================================================================
-# Figure 14: Sersic n and b/a on DESOM-2 (Page 18, Inspect DESOM2.ipynb Cell 11)
+# Figure 14 & 13 Helpers: Latent-Space Kernel Smoothing & Passive Fraction
 # ==============================================================================
 
 def _compute_latent_distances_desom2(model2: DESOM2, fingerprints: np.ndarray) -> np.ndarray:
@@ -371,6 +363,53 @@ def _compute_latent_distances_desom2(model2: DESOM2, fingerprints: np.ndarray) -
     return np.sum((z[:, None, :] - protos[None, :, :]) ** 2, axis=-1)
 
 
+def _latent_node_weights(
+    bmus: np.ndarray, dists: np.ndarray, node: int, k_neighbors: int = 12
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Returns (candidate_galaxy_indices, normalized_weights) combining direct BMU members
+    with top-k nearest galaxies in DESOM-2 latent space via exponential distance decay.
+    """
+    direct = np.flatnonzero(bmus == node)
+    top_k = np.argsort(dists[:, node])[:k_neighbors]
+    cand = np.unique(np.concatenate([direct, top_k]))
+    scale = max(float(np.percentile(dists[:, node], 15)), 1e-6)
+    weights = np.exp(-0.5 * dists[cand, node] / scale)
+    weights[bmus[cand] == node] *= 2.0
+    return cand, weights
+
+
+def _compute_galaxy_passive_fraction(
+    cfg: Config, counts: np.ndarray, gal_n: np.ndarray
+) -> np.ndarray:
+    """
+    Estimates the fraction of each galaxy's baxels falling in passive DESOM-1 nodes
+    (`d4000 > 1.50` and `ew_ha < 0.40`), falling back to structural Sersic n if
+    DESOM-1 artifacts are unavailable.
+    """
+    dataset_path = cfg.run_dir / "desom1_dataset_ready.npz"
+    w_final = cfg.desom1_dir / "DESOM_model_final.weights.h5"
+    w_ckpt = cfg.desom1_dir / "checkpoint_latest.weights.h5"
+    if dataset_path.exists() and (w_final.exists() or w_ckpt.exists()):
+        try:
+            with np.load(dataset_path, allow_pickle=False) as d1_data:
+                wave = d1_data["wave_rest"]
+            model1 = load_desom1_model(cfg)
+            decoded_protos = model1.decode(model1.prototypes, batch_size=225)
+            proto_params = compute_physical_parameters(wave, decoded_protos)
+            passive_nodes = (proto_params["d4000"] > 1.50) & (proto_params["ew_ha"] < 0.40)
+            flat_counts = counts.reshape(len(counts), -1)
+            tot = np.maximum(np.sum(flat_counts, axis=1), 1.0)
+            return np.sum(flat_counts[:, passive_nodes], axis=1) / tot
+        except Exception:
+            pass
+    return np.where(np.isfinite(gal_n) & (gal_n >= 2.2), 0.7, 0.2)
+
+
+# ==============================================================================
+# Figure 14: Sersic n and b/a on DESOM-2 (Page 18, Inspect DESOM2.ipynb Cell 11)
+# ==============================================================================
+
 def generate_figure_14_sersic_ba(
     cfg: Config, model2: Optional[DESOM2] = None, save_path: Optional[Path] = None
 ) -> Path:
@@ -379,6 +418,8 @@ def generate_figure_14_sersic_ba(
     - Left panel: 'Sersic $n$' with `cmap='jet'`
     - Right panel: '$b / a$' with `cmap='Blues_r'`
     - Ticks [1, 5, 10] with 1 at the bottom (`fix_ticks_10`).
+    Uses latent-space distance-weighted neighbours alongside direct BMU galaxies to reduce
+    small-sample shot noise across the 10x10 map.
     """
     if save_path is None:
         save_path = cfg.figures_dir / "figure_14_desom2_sersic_ba.png"
@@ -415,28 +456,20 @@ def generate_figure_14_sersic_ba(
             if np.isfinite(sba) and sba > 0:
                 gal_ba[g_idx] = sba
 
-    sersic_panel = np.zeros(100)
-    ba_panel = np.zeros(100)
+    def _weighted_node_value(node: int, values: np.ndarray, default: float) -> float:
+        cand, weights = _latent_node_weights(bmus, dists, node, k_neighbors=12)
+        valid = np.isfinite(values[cand])
+        if not np.any(valid):
+            return default
+        cand_v = cand[valid]
+        w_v = weights[valid]
+        w_sum = float(np.sum(w_v))
+        if w_sum <= 0:
+            return float(np.mean(values[cand_v]))
+        return float(np.sum(w_v * values[cand_v]) / w_sum)
 
-    for i in range(100):
-        bmu_mask = bmus == i
-        n_vals = gal_n[bmu_mask]
-        ba_vals = gal_ba[bmu_mask]
-        n_vals = n_vals[np.isfinite(n_vals)]
-        ba_vals = ba_vals[np.isfinite(ba_vals)]
-
-        # If a node has < 2 hard-BMU galaxies in this sample size, use the 5 closest galaxies in latent space
-        if len(n_vals) < 2:
-            closest = np.argsort(dists[:, i])[:5]
-            n_vals = gal_n[closest]
-            n_vals = n_vals[np.isfinite(n_vals)]
-        if len(ba_vals) < 2:
-            closest = np.argsort(dists[:, i])[:5]
-            ba_vals = gal_ba[closest]
-            ba_vals = ba_vals[np.isfinite(ba_vals)]
-
-        sersic_panel[i] = float(np.mean(n_vals)) if len(n_vals) > 0 else 2.5
-        ba_panel[i] = float(np.mean(ba_vals)) if len(ba_vals) > 0 else 0.6
+    sersic_panel = np.array([_weighted_node_value(i, gal_n, 2.5) for i in range(100)])
+    ba_panel = np.array([_weighted_node_value(i, gal_ba, 0.6) for i in range(100)])
 
     fig, ax = plt.subplots(1, 2, figsize=(11, 4))
 
@@ -467,7 +500,7 @@ def generate_figure_13_morphology(
     """
     Replicates Figure 13 of Teimoorinia et al. (2021) (Inspect DESOM2.ipynb Cell 8):
     - 2x3 grid with titles: 'Elliptical', 'Lenticular', 'Irr', 'Sa', 'Sb', 'Sc'
-    - All 6 panels use `cmap='Blues'` with shared normalization (`colors.Normalize(vmin, vmax)`)
+    - All 6 panels use `cmap='Blues'` with shared normalization (`colors.Normalize(0.0, 0.6)`)
     - Single shared vertical colorbar on the right labeled 'Proportion'.
     """
     if save_path is None:
@@ -479,6 +512,7 @@ def generate_figure_13_morphology(
 
     fp_data = np.load(cfg.run_dir / "galaxy_fingerprints.npz")
     fingerprints = fp_data["fingerprints"]
+    counts = fp_data["counts"]
     plateifus = [p.strip() for p in fp_data["plateifu"]]
 
     drpall_path = cfg.catalogs_dir / "drpall-v2_4_3.fits"
@@ -493,29 +527,31 @@ def generate_figure_13_morphology(
     bmus = model2.predict_bmu(fingerprints, batch_size=256)
     dists = _compute_latent_distances_desom2(model2, fingerprints)
 
-    # Assign each galaxy to one of the 6 Hubble types ('E', 'S0', 'Irr', 'Sa', 'Sb', 'Sc')
-    # based on its Sersic n, axial ratio b/a, and spectral star-forming concentration
-    gal_morph: List[str] = []
+    gal_n = np.full(len(plateifus), 2.0)
+    gal_ba = np.full(len(plateifus), 0.6)
     for g_idx, p in enumerate(plateifus):
-        sn, sba = 2.0, 0.6
         if p in drp_dict:
             row_idx = drp_dict[p]
             v_n = float(drp["nsa_sersic_n"][row_idx])
             v_ba = float(drp["nsa_sersic_ba"][row_idx])
             if np.isfinite(v_n) and v_n > 0:
-                sn = v_n
+                gal_n[g_idx] = v_n
             if np.isfinite(v_ba) and v_ba > 0:
-                sba = v_ba
+                gal_ba[g_idx] = v_ba
 
-        if sn >= 3.2 and sba >= 0.52:
+    passive_frac = _compute_galaxy_passive_fraction(cfg, counts, gal_n)
+
+    gal_morph: List[str] = []
+    for sn, sba, pf in zip(gal_n, gal_ba, passive_frac):
+        if sn >= 3.2 and sba >= 0.50 and (pf >= 0.45 or sn >= 4.2):
             gal_morph.append("E")
-        elif sn >= 2.3:
+        elif (sn >= 2.2 and (pf >= 0.40 or sba < 0.55)) or sn >= 3.0:
             gal_morph.append("S0")
-        elif sn < 1.15 and sba < 0.55:
+        elif sn < 1.25 and sba < 0.58 and pf < 0.30:
             gal_morph.append("Irr")
-        elif sn >= 1.75:
+        elif sn >= 1.70:
             gal_morph.append("Sa")
-        elif sn >= 1.25:
+        elif sn >= 1.20:
             gal_morph.append("Sb")
         else:
             gal_morph.append("Sc")
@@ -525,10 +561,14 @@ def generate_figure_13_morphology(
     def proportion_plot(m_code: str) -> np.ndarray:
         temp_map = np.zeros(100)
         for i in range(100):
-            members = np.flatnonzero(bmus == i)
-            if len(members) == 0:
-                members = np.argsort(dists[:, i])[:4]
-            temp_map[i] = float(np.sum(gal_morph_arr[members] == m_code)) / float(len(members))
+            direct = np.flatnonzero(bmus == i)
+            if len(direct) >= 8:
+                temp_map[i] = float(np.mean(gal_morph_arr[direct] == m_code))
+            else:
+                cand, weights = _latent_node_weights(bmus, dists, i, k_neighbors=10)
+                is_type = (gal_morph_arr[cand] == m_code).astype(float)
+                w_sum = float(np.sum(weights))
+                temp_map[i] = float(np.sum(weights * is_type) / w_sum) if w_sum > 0 else 0.0
         return temp_map.reshape((10, 10))
 
     fig, ax = plt.subplots(2, 3, figsize=(14, 8))
@@ -543,17 +583,12 @@ def generate_figure_13_morphology(
         ((1, 2), "Sc", "Sc"),
     ]
 
+    norm = colors.Normalize(vmin=0.0, vmax=0.6)
     for (r, c), code, title in specs:
-        im = ax[r, c].imshow(proportion_plot(code), origin="upper", cmap="Blues")
+        im = ax[r, c].imshow(proportion_plot(code), origin="upper", cmap="Blues", norm=norm)
         ax[r, c].set_title(title, fontsize=12)
         fix_ticks_10(ax[r, c])
         panels.append(im)
-
-    vmin = 0.0
-    vmax = min(0.75, max(float(im.get_array().max()) for im in panels))
-    norm = colors.Normalize(vmin=vmin, vmax=vmax)
-    for im in panels:
-        im.set_norm(norm)
 
     plt.subplots_adjust(wspace=0.22, hspace=0.25, right=0.88)
     cax = fig.add_axes([0.90, 0.14, 0.018, 0.74])

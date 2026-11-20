@@ -178,7 +178,7 @@ def plot_single_galaxy_fingerprint(
     if vmax <= vmin:
         vmax = vmin + 1.0
     norm = mpl.colors.Normalize(vmin=vmin, vmax=vmax)
-    cmap = mpl.cm.jet
+    cmap = mpl.cm.jet_r
 
     rows, cols = model.map_size
     fig, axes = plt.subplots(rows, cols, figsize=(15, 15))
@@ -200,6 +200,7 @@ def plot_single_galaxy_fingerprint(
                     spine.set_linewidth(1.0)
             else:
                 ax.plot(decoded_prototypes[k], color="#cccccc", linewidth=0.8)
+                ax.set_title("0", fontsize=9.5, color="black", pad=2)
                 ax.axis("off")
 
     plt.subplots_adjust(hspace=1.0, wspace=1.0, right=0.89)

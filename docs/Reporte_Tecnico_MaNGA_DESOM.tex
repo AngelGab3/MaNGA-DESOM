@@ -1,0 +1,596 @@
+\documentclass[11pt,letterpaper]{article}
+
+% ============================================================================
+% Paquetes fundamentales (compatible con pdfLaTeX / Overleaf)
+% ============================================================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{hyperref}
+
+\graphicspath{{../figures/}{figures/}}
+
+\definecolor{SteelBlue}{HTML}{4A6FA5}
+\definecolor{DeepSlate}{HTML}{0F172A}
+\definecolor{SoftSky}{HTML}{E0F2FE}
+\definecolor{SoftMint}{HTML}{DCFCE7}
+\definecolor{SoftLav}{HTML}{EDE9FE}
+\definecolor{SoftRose}{HTML}{FCE7F3}
+\definecolor{MutedGray}{HTML}{475569}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=SteelBlue,
+  citecolor=SteelBlue,
+  urlcolor=SteelBlue,
+  pdftitle={Replicación, Mejoras Metodológicas y Proyección hacia Alto Redshift del Pipeline MaNGA-DESOM},
+  pdfauthor={Gabriel Velázquez}
+}
+
+\captionsetup{
+  font=small,
+  labelfont={bf,color=DeepSlate}
+}
+
+\begin{document}
+
+% ============================================================================
+% PORTADA
+% ============================================================================
+\begin{titlepage}
+  \centering
+  \vspace*{1.2cm}
+  {\small\scshape\color{SteelBlue} Investigación Exploratoria de Honores $\cdot$ Astrofísica Extragaláctica y Aprendizaje Profundo\par}
+  \vspace{0.8cm}
+  {\LARGE\bfseries\color{DeepSlate} Mapeo No Supervisado de la Diversidad Espectral y Morfológica en Galaxias MaNGA mediante Mapas Auto-Organizados Profundos (DESOM)\par}
+  \vspace{0.6cm}
+  {\large\color{MutedGray} Documentación Técnica, Interpretación Astrofísica Completa, Auditoría frente a \textit{Teimoorinia et al. (2021)} y Proyección hacia Galaxias Submilimétricas a Alto Corrimiento al Rojo\par}
+  \vspace{1.2cm}
+
+  \begin{tikzpicture}
+    \node[draw=SteelBlue, fill=SoftSky!55, rounded corners=8pt, inner sep=12pt, text width=0.86\textwidth, align=center] {
+      \small
+      \textbf{Resumen de la Implementación Validada (\texttt{prueba500}):}\\
+      $500$ galaxias seleccionadas de SDSS-IV MaNGA DR15 ($0 < z < 0.15$) $\longrightarrow$ $438$ galaxias retenidas ($87.6\%$) $\longrightarrow$ $39\,871$ espectros \textit{baxel} normalizados en $[3650, 8950]\,\text{\AA}$ ($4544$ canales) $\longrightarrow$ \textbf{DESOM-1} ($15\times 15$, $225$ prototipos) $\longrightarrow$ Huellas 2D $\longrightarrow$ \textbf{DESOM-2} ($10\times 10$, $100$ prototipos morfo-espectrales).
+    };
+  \end{tikzpicture}
+
+  \vfill
+  {\large\textbf{Gabriel Velázquez}\par}
+  \vspace{0.2cm}
+  {\normalsize Proyecto de Investigación Exploratoria / Base para Tesis de Licenciatura\par}
+  \vspace{0.2cm}
+  {\small Repositorio: \texttt{MaNGA\_DESOM} $\cdot$ Basado en \textit{Teimoorinia, Archinuk, Woo et al. (2021, arXiv:2112.03425)}\par}
+  \vspace{0.8cm}
+  {\small \today\par}
+\end{titlepage}
+
+% ============================================================================
+% RESUMEN
+% ============================================================================
+\begin{abstract}
+Los relevamientos de espectroscopía de campo integral (IFU) como \textit{Mapping Nearby Galaxies at Apache Point Observatory} (MaNGA) producen millones de espectros espacialmente resueltos cuya caracterización física mediante ajuste espectral tradicional (\texttt{pPXF}, \texttt{Prospector}) demanda elevados costos computacionales. En este reporte técnico se documenta de forma integral la replicación modular, optimización e inspección física del método secuencial \textit{Deep Embedded Self-Organizing Maps} (DESOM), propuesto originalmente por Teimoorinia et al.\ (2021), aplicado sobre una muestra piloto de $500$ galaxias de SDSS-IV MaNGA DR15 (\texttt{prueba500}, con $438$ galaxias retenidas y $39\,871$ espectros \textit{baxel}). Se detallan el flujo completo de reducción física (teselación de Voronoi con corrección de covarianza espacial, descorrimiento a $[3650, 8950]\,\text{\AA}$ y corte de anomalías protegiendo líneas de emisión), la formulación matemática de las arquitecturas convolucionales 1D (\textbf{DESOM-1}, $15\times 15$) y 2D (\textbf{DESOM-2}, $10\times 10$), la metodología de construcción e interpretación astrofísica de las 12 figuras científicas del artículo, así como las correcciones metodológicas implementadas respecto al código original (partición sin fuga de datos por galaxia, distancia Manhattan 2D exacta, paralelización multinúcleo y suavizado latente para muestras reducidas). Finalmente, se evalúa el potencial de este marco para abordar el estudio de galaxias submilimétricas polvosas (SMGs) a alto corrimiento al rojo ($z \sim 1\text{--}6$), incluyendo estimación probabilística de $z$, emulación de ajuste de SEDs y morfología resuelta con ALMA/JWST.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ============================================================================
+% SECCIÓN 1: INTRODUCCIÓN Y MOTIVACIÓN ASTROFÍSICA
+% ============================================================================
+\section{Introducción y Motivación Astrofísica}
+
+La espectroscopía óptica de galaxias concentra información directa sobre su historia de formación estelar (SFH), contenido metálico ($[\text{M/H}]$), relación masa-luminosidad ($M_*/L_r$), atenuación por polvo ($E(B-V)$), cinemática y mecanismos de ionización gaseosa (formación estelar frente a núcleos activos de galaxias, AGN). A diferencia de la espectroscopía de fibra única (como el relevamiento clásico del SDSS), los relevamientos de \textbf{espectroscopía de campo integral (IFU)} permiten obtener cientos o miles de espectros espacialmente resueltos a través de la extensión bidimensional de cada galaxia.
+
+En su publicación de datos DR15, el relevamiento \textbf{MaNGA} (\textit{Mapping Nearby Galaxies at Apache Point Observatory}; Bundy et al.\ 2015) abarca $4609$ galaxias únicas con corrimientos al rojo $0 < z < 0.15$ y más de $9$ millones de \textit{spaxels} individuales. Tras agrupar espacialmente los \textit{spaxels} en celdas de relación señal a ruido uniforme (\textit{baxels}), el conjunto completo supera el millón de espectros de más de $4000$ canales de longitud de onda cada uno. Analizar este volumen con métodos tradicionales de ajuste espectral completo (\textit{full spectral fitting}) como \texttt{pPXF} ($30\text{--}120\,\text{s}$ por espectro en CPU) o inferencia bayesiana con \texttt{Prospector} ($24\text{--}48\,\text{horas}$ por espectro) resulta computacionalmente prohibitivo.
+
+Como alternativa escalable y libre de suposiciones previas sobre clases espectrales, Teimoorinia et al.\ (2021) aplicaron dos \textbf{Mapas Auto-Organizados Profundos (DESOM; Forest et al.\ 2019)} de manera secuencial:
+\begin{enumerate}
+  \item \textbf{DESOM-1:} Un autoencoder convolucional 1D acoplado a una malla SOM bidimensional de $15\times 15$ ($225$ nodos) que comprime cada espectro de $4544$ canales a un espacio latente de $256$ dimensiones y organiza los espectros según su similitud morfológica espectral.
+  \item \textbf{Huella Dactilar (\textit{Fingerprint}):} Al proyectar todos los \textit{baxels} de una misma galaxia sobre el mapa DESOM-1 se obtiene un histograma 2D de $15\times 15$ que resume la coexistencia de poblaciones estelares y zonas de ionización dentro de dicha galaxia.
+  \item \textbf{DESOM-2:} Un autoencoder convolucional 2D acoplado a una malla SOM de $10\times 10$ ($100$ nodos) que organiza las huellas de todas las galaxias, revelando espontáneamente segregación morfológica (elípticas, lenticulares, espirales tempranas/tardías y galaxias de canto) sin haber recibido imágenes ópticas ni parámetros morfológicos durante el entrenamiento.
+\end{enumerate}
+
+El presente trabajo implementa este sistema completo de principio a fin en un \textit{pipeline} modular (\texttt{desom/}), validado con una muestra representativa de $500$ galaxias (\texttt{prueba500}) que reproduce todas las figuras científicas del artículo original e introduce mejoras clave de rigor estadístico, topológico y computacional.
+
+% ============================================================================
+% SECCIÓN 2: DATOS Y PIPELINE DE PREPROCESAMIENTO FÍSICO
+% ============================================================================
+\section{Datos y Pipeline de Preprocesamiento Físico}
+
+\subsection{Selección de la Muestra y Catálogo DRPall}
+La selección parte del catálogo maestro \texttt{drpall-v2\_4\_3.fits} de MaNGA DR15 (\texttt{desom/data/catalog.py}). Se aplican los criterios astrofísicos del artículo original (§2):
+\begin{itemize}
+  \item Versión del \textit{pipeline} de reducción de datos: \texttt{versdrp3 == "v2\_4\_3"} y modo de observación \texttt{srvymode == "MaNGA dither"}.
+  \item Galaxias con objetivo principal o secundario válido (\texttt{mngtarg1 >= 1}) y exclusión de cubos con bandera crítica de mala calidad (\texttt{bit 30} de \texttt{drp3qual}).
+  \item Corrimiento al rojo espectroscópico confiable en el intervalo $0.0 < z < 0.15$.
+\end{itemize}
+En la corrida \texttt{prueba500} se seleccionaron $500$ galaxias objetivo, de las cuales $438$ ($87.6\%$) superaron todos los filtros posteriores de cobertura espacial, enmascaramiento y $S/N$, produciendo $40\,195$ espectros candidatos antes de los cortes globales de flujo.
+
+\subsection{Teselación Adaptativa de Voronoi y Covarianza Espacial}
+En los cubos FITS \texttt{LOGCUBE} descargados (\texttt{desom/data/cubes.py} y \texttt{processor.py}), cada \textit{spaxel} individual en las regiones externas de una galaxia posee bajo $S/N$. Para homogeneizar la calidad espectral:
+\begin{enumerate}
+  \item Se enmascaran estrellas de primer plano, píxeles marcados por el DRP (\texttt{bits} $0, 1, 2, 3, 10$) y \textit{spaxels} individuales con $S/N < 2.0$ en la ventana de continuo en reposo $[4050, 4150]\,\text{\AA}$, además de exigir una cobertura espectral mínima del $80\%$ en dicha ventana.
+  \item Se ejecuta la teselación adaptativa de Voronoi 2D (\textit{Cappellari \& Copin 2003}, con opciones CVT y WVT) con una meta de $S/N_{\text{objetivo}} = 20$ por celda resultante (\textit{baxel}).
+  \item Debido al muestreo por fibras con \textit{dithering} de MaNGA, el ruido entre \textit{spaxels} adyacentes está correlacionado espacialmente. Se aplica la corrección empírica de Law et al.\ (2016) multiplicando el ruido sumado en cuadratura por el factor:
+  \begin{equation}
+    f_{\text{cov}}(n) =
+    \begin{cases}
+      1.0 + 1.62\,\log_{10}(n), & \text{si } n \le 100, \\
+      4.2, & \text{si } n > 100,
+    \end{cases}
+  \end{equation}
+  donde $n$ es el número de \textit{spaxels} contenidos en el \textit{baxel}.
+  \item Finalmente, los \textit{baxels} en las afueras galácticas que no alcanzan $S/N \ge 10.0$ son descartados (§2 del paper).
+\end{enumerate}
+
+\subsection{Descorrimiento, Remuestreo Logarítmico y Cortes Globales}
+Para que las redes convolucionales reciban tensores de longitud uniforme y en el mismo marco de referencia:
+\begin{itemize}
+  \item \textbf{Enmascaramiento telúrico:} Antes de remuestrear se enmascaran ventanas de $\pm 10\,\text{\AA}$ alrededor de las líneas de emisión del cielo terrestre $[\text{O\,\textsc{i}}]\,5577\,\text{\AA}$, $\text{Na\,\textsc{d}}\,5895\,\text{\AA}$ y $[\text{O\,\textsc{i}}]\,6300\,\text{\AA}$ en el marco del observador, interpolando linealmente huecos de hasta $50\,\text{\AA}$.
+  \item \textbf{Rango en reposo $[3650, 8950]\,\text{\AA}$:} La cobertura instrumental de MaNGA alcanza $\sim 10\,300\,\text{\AA}$ observados. Para una galaxia en $z = 0.15$, $\lambda_{\text{obs}} = 8950 \times 1.15 = 10\,292.5\,\text{\AA} < 10\,300\,\text{\AA}$, garantizando cobertura completa en todo el catálogo. (En configuraciones erróneas como $10\,000\,\text{\AA}$ en reposo, toda galaxia con $z > 0.03$ perdía el extremo rojo y sufría un descarte cercano al $50\%$.)
+  \item \textbf{Remuestreo a $N_\lambda = 4544$ canales:} La longitud de onda en reposo $\lambda_{\text{rest}} = \lambda_{\text{obs}} / (1 + z)$ se remuestrea conservando el flujo en $4544 = 71 \times 2^6$ \textit{bins} espaciados logarítmicamente (\texttt{np.geomspace}), exigiendo al menos $3900$ píxeles no enmascarados por espectro.
+  \item \textbf{Normalización del continuo:} Cada espectro se divide por su flujo promedio en $[4050, 4150]\,\text{\AA}$ para fijar el continuo en torno a la unidad y permitir que la red aprenda la forma espectral y la intensidad relativa de las líneas.
+  \item \textbf{Cortes globales de valores atípicos (\texttt{consolidate.py}):} Sobre los $40\,195$ \textit{baxels} de \texttt{prueba500} se descartó el percentil $0.5\%$ inferior por flujos fuertemente negativos debidos a residuos de cielo ($F_{\min} < -1.892$, $201$ espectros) y el percentil $0.5\%$ superior ($F_{\max} > 20.083$, $128$ espectros) \emph{únicamente cuando el pico máximo no coincide dentro de $\pm 3$ canales con líneas de emisión reales} ($[\text{O\,\textsc{ii}}]\,3727$, $\text{H}\beta\,4861$, $[\text{O\,\textsc{iii}}]\,4959, 5007$, $\text{H}\alpha\,6563$, $[\text{N\,\textsc{ii}}]\,6584$, $[\text{S\,\textsc{ii}}]\,6717, 6731\,\text{\AA}$). En total se eliminaron $324$ anomalías, conservando \textbf{$39\,871$ espectros limpios}.
+\end{itemize}
+
+% ============================================================================
+% SECCIÓN 3: FORMULACIÓN MATEMÁTICA Y ARQUITECTURAS (ESQUEMAS TIKZ)
+% ============================================================================
+\section{Formulación Matemática y Arquitecturas de Red}
+
+\subsection{Flujo General del Pipeline (Esquema Ilustrativo 1)}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm and 0.65cm,
+  stage/.style={draw=SteelBlue, rounded corners=6pt, thick, minimum width=3.15cm, minimum height=1.35cm, align=center, font=\footnotesize},
+  arrow/.style={-{Stealth[length=2.5mm]}, thick, color=DeepSlate}
+]
+  \node[stage, fill=SoftSky!70] (s1) {\textbf{Etapa 1}\\DRPall + Cubos FITS\\Voronoi $S/N{=}20$ ($n_{\text{workers}}$)};
+  \node[stage, fill=SoftMint!70, right=of s1] (s2) {\textbf{Etapa 2}\\Cortes $0.5\%$ + Split\\Dataset $39\,871{\times}4544$};
+  \node[stage, fill=SoftLav!70, right=of s2] (s3) {\textbf{Etapa 3}\\DESOM-1 ($15{\times}15$)\\BMUs y Huellas 2D};
+  \node[stage, fill=SoftRose!70, right=of s3] (s4) {\textbf{Etapa 4}\\DESOM-2 ($10{\times}10$)\\Morfología y Figuras};
+
+  \draw[arrow] (s1) -- (s2);
+  \draw[arrow] (s2) -- (s3);
+  \draw[arrow] (s3) -- (s4);
+
+  \node[below=0.35cm of s1, font=\scriptsize\color{MutedGray}, align=center] {Covarianza Law+16\\$S/N_{\text{baxel}} \ge 10$};
+  \node[below=0.35cm of s2, font=\scriptsize\color{MutedGray}, align=center] {Protección líneas emisión\\Fig.\ 1};
+  \node[below=0.35cm of s3, font=\scriptsize\color{MutedGray}, align=center] {Normalización 99.9\%\\Figs.\ 3--7};
+  \node[below=0.35cm of s4, font=\scriptsize\color{MutedGray}, align=center] {SDSS + Sérsic $n, b/a$\\Figs.\ 9--14};
+\end{tikzpicture}
+\caption{Diagrama de flujo modular del \textit{pipeline} implementado en \texttt{desom/}. Cada etapa persiste artefactos atómicos y métricas de evaluación en el conjunto de prueba.}
+\label{fig:pipeline_flow}
+\end{figure}
+
+\subsection{Arquitectura de DESOM-1 (Autoencoder Convolucional 1D + SOM $15\times 15$)}
+En \texttt{desom/models/desom1.py}, cada espectro $\mathbf{x}_i \in \mathbb{R}^{4544}$ entra al codificador $E_{\mathbf{W}_e}$ formado por cuatro bloques convolucionales descendentes (\texttt{Conv1D(64 filtros, kernel=6, padding='same') + LeakyReLU($\alpha=0.1$) + MaxPooling1D(2)}). La dimensión espectral se reduce en un factor $2^4 = 16$ ($4544 \to 2272 \to 1136 \to 568 \to 284$), generando un mapa de características de $(284, 64)$ ($18\,176$ neuronas) que se proyecta mediante una capa densa con activación \texttt{LeakyReLU} al vector latente $\mathbf{z}_i = E_{\mathbf{W}_e}(\mathbf{x}_i) \in \mathbb{R}^{256}$. El decodificador $D_{\mathbf{W}_d}$ invierte el proceso con una capa densa de $18\,176$ unidades y cuatro bloques ascendentes (\texttt{UpSampling1D(2) + Conv1D(64, 6) + LeakyReLU(0.1)}) seguidos de \texttt{Conv1D(1, 1, linear)} para reconstruir $\hat{\mathbf{x}}_i \in \mathbb{R}^{4544}$.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=0.35cm,
+  blk/.style={draw=DeepSlate!80, rounded corners=4pt, minimum height=0.82cm, align=center, font=\scriptsize},
+  enc/.style={blk, fill=SoftMint!75},
+  dec/.style={blk, fill=SoftSky!80},
+  som/.style={blk, fill=SoftLav!90, draw=SteelBlue, thick},
+  arr/.style={-{Stealth[length=2.2mm]}, semithick, color=DeepSlate}
+]
+  \node[blk, fill=white] (in) {$\mathbf{x}_i$\\$4544{\times}1$};
+  \node[enc, right=of in] (e1) {Enc 1--2\\Conv1D(64,6)\\Pool(2)};
+  \node[enc, right=of e1] (e2) {Enc 3--4\\Conv1D(64,6)\\Pool(2)};
+  \node[som, right=0.45cm of e2] (z) {\textbf{Latente $\mathbf{z}_i$}\\Dense $256$\\LeakyReLU};
+  \node[dec, right=0.45cm of z] (d1) {Dec 1--2\\UpSamp(2)\\Conv1D(64,6)};
+  \node[dec, right=of d1] (d2) {Dec 3--4\\UpSamp(2)\\Conv1D(64,6)};
+  \node[blk, fill=white, right=of d2] (out) {$\hat{\mathbf{x}}_i$\\$4544{\times}1$};
+
+  \node[som, below=0.8cm of z, minimum width=3.4cm] (som1) {\textbf{Capa SOM-1 ($15\times 15$)}\\$225$ prototipos $\mathbf{m}_k \in \mathbb{R}^{256}$\\BMU: $\arg\min_k \|\mathbf{z}_i - \mathbf{m}_k\|_2^2$};
+
+  \draw[arr] (in) -- (e1);
+  \draw[arr] (e1) -- (e2);
+  \draw[arr] (e2) -- (z);
+  \draw[arr] (z) -- (d1);
+  \draw[arr] (d1) -- (d2);
+  \draw[arr] (d2) -- (out);
+  \draw[arr] (z) -- (som1);
+  \draw[arr, dashed, SteelBlue] (som1.east) to[out=0, in=-90] node[midway, right, font=\tiny, color=SteelBlue] {Decodificación de prototipos (Fig.\ 3)} (d1.south);
+\end{tikzpicture}
+\caption{Esquema arquitectónico de \textbf{DESOM-1} (equivalente a la Figura 2 de Teimoorinia et al.\ 2021). El codificador y la capa SOM se optimizan conjuntamente.}
+\label{fig:arch_desom1}
+\end{figure}
+
+\subsection{Función de Pérdida Conjunta, Enfriamiento y Métricas}
+El entrenamiento simultáneo del autoencoder y el SOM minimiza la función objetivo (\texttt{desom/models/base.py} y \texttt{som\_layer.py}):
+\begin{equation}
+  \mathcal{L}(\mathbf{W}_e, \mathbf{W}_d, \{\mathbf{m}_k\}_{k=1}^{K}) = \underbrace{\frac{1}{B}\sum_{i=1}^{B}\|\mathbf{x}_i - D_{\mathbf{W}_d}(\mathbf{z}_i)\|_2^2}_{\mathcal{L}_{\text{rec}}} + \gamma \underbrace{\frac{1}{B}\sum_{i=1}^{B}\sum_{k=1}^{K} w_{k, c(\mathbf{z}_i)}(t)\,\|\mathbf{z}_i - \mathbf{m}_k\|_2^2}_{\mathcal{L}_{\text{SOM}}},
+  \label{eq:desom_loss}
+\end{equation}
+donde $K$ es el número de neuronas ($225$ en DESOM-1, $100$ en DESOM-2), $\gamma$ balancea fidelidad espectral frente a suavidad topológica ($\gamma_1 = 5\times 10^{-4}$, $\gamma_2 = 8\times 10^{-6}$), y la neurona ganadora o \textit{Best Matching Unit} (BMU) para la muestra $i$ es:
+\begin{equation}
+  c(\mathbf{z}_i) = \arg\min_{k \in \{1,\dots,K\}} \|\mathbf{z}_i - \mathbf{m}_k\|_2^2.
+\end{equation}
+Los pesos de vecindad gaussiana sobre la grilla 2D de altura $H$ y ancho $W$ decaen con la distancia topológica $d_{\text{map}}(k, c)$ y la temperatura de enfriamiento exponencial $T(t)$:
+\begin{equation}
+  w_{k, c}(t) = \exp\!\left(-\frac{d_{\text{map}}(k, c)^2}{T(t)^2}\right), \qquad T(t) = T_{\max}\left(\frac{T_{\min}}{T_{\max}}\right)^{\min\!\left(1,\, \frac{t}{t_{\text{som}} - 1}\right)}.
+\end{equation}
+La calidad topológica y de representación se cuantifica en el conjunto de prueba (\texttt{desom/analysis/metrics.py}) mediante:
+\begin{itemize}
+  \item \textbf{Error de cuantización ($Q_{\text{err}}$):} Promedio de $\min_k \|\mathbf{z}_i - \mathbf{m}_k\|_2^2$ (en el espacio latente) o $\|\mathbf{x}_i - D_{\mathbf{W}_d}(\mathbf{m}_{c(\mathbf{z}_i)})\|_2^2$ (en el espacio original).
+  \item \textbf{Error topográfico ($T_{\text{err}}$):} Fracción de muestras cuyas dos mejores unidades ganadoras ($\text{BMU}_1$ y $\text{BMU}_2$) \emph{no} son vecinas a distancia Manhattan unidad ($|\Delta r| + |\Delta c| \neq 1$).
+\end{itemize}
+
+\subsection{Pipeline Secuencial DESOM-1 $\to$ Huella 2D $\to$ DESOM-2 (Esquema Ilustrativo 3)}
+Para cada galaxia $g$ con $N_g$ \textit{baxels}, se cuentan las asignaciones a cada nodo de DESOM-1 obteniendo una matriz cruda $\mathbf{C}_g \in \mathbb{R}^{15\times 15}$ (la \textit{huella dactilar}). Siguiendo exactamente \texttt{DESOM2\_series.py} (\texttt{desom/analysis/fp\_normalize.py}), las huellas se normalizan en tres pasos:
+\begin{enumerate}
+  \item Recorte por nodo al percentil $99.9\%$ de la muestra para suprimir galaxias sobrerrepresentadas por tamaño angular: $\tilde{C}_{g,k} = \min(C_{g,k}, P_{99.9}(C_{\cdot,k}))$.
+  \item Escalado Min-Max por nodo a través de todas las galaxias ($\tilde{C}^{(2)}_{g,k} \in [0,1]$), ponderando cada región del mapa por su varianza relativa.
+  \item Escalado Min-Max por galaxia ($\mathbf{F}_g \in [0,1]^{15\times 15\times 1}$), eliminando la dependencia del número total de \textit{baxels} $N_g$.
+\end{enumerate}
+Finalmente, \textbf{DESOM-2} (\texttt{desom/models/desom2.py}) procesa $\mathbf{F}_g$ mediante una capa \texttt{Conv2D(16, $3\times 3$, ReLU, same)}, proyección densa a $\mathbf{z}^{(2)}_g \in \mathbb{R}^{128}$, un mapa SOM de $10\times 10$ ($100$ prototipos) y un decodificador simétrico de dos capas convolucionales 2D.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=0.45cm and 0.5cm,
+  box/.style={draw=DeepSlate!80, rounded corners=5pt, align=center, font=\scriptsize, inner sep=6pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, color=DeepSlate}
+]
+  \node[box, fill=SoftSky!65] (bax) {\textbf{Galaxia $g$}\\$N_g$ espectros \textit{baxel}\\($N_g \times 4544$)};
+  \node[box, fill=SoftLav!80, right=of bax] (d1) {\textbf{DESOM-1}\\Encoder + BMU\\Malla $15\times 15$};
+  \node[box, fill=SoftMint!75, right=of d1] (fp) {\textbf{Huella 2D $\mathbf{F}_g$}\\Histograma $15{\times}15$\\Clip $99.9\%$ + MinMax};
+  \node[box, fill=SoftRose!80, right=of fp] (d2) {\textbf{DESOM-2}\\Conv2D + $\mathbf{z}^{(2)}{\in}\mathbb{R}^{128}$\\Malla $10\times 10$};
+  \node[box, fill=white, draw=SteelBlue, thick, below=0.55cm of d2] (out) {\textbf{Morfología Emergente}\\Elípticas, Espirales,\\Discos de Canto};
+
+  \draw[arr] (bax) -- (d1);
+  \draw[arr] (d1) -- (fp);
+  \draw[arr] (fp) -- (d2);
+  \draw[arr] (d2) -- (out);
+\end{tikzpicture}
+\caption{Arquitectura secuencial completa (equivalente a la Figura 8 del artículo): DESOM-1 codifica la física local de los \textit{baxels} y DESOM-2 clasifica galaxias enteras a partir de su huella 2D sin recibir información espacial o morfológica.}
+\label{fig:sequential_desom}
+\end{figure}
+
+% ============================================================================
+% SECCIÓN 4: CATÁLOGO DE FIGURAS — GENERACIÓN E INTERPRETACIÓN FÍSICA
+% ============================================================================
+\section{Análisis Metodológico e Interpretación Astrofísica de las Figuras}
+
+Todas las figuras fueron generadas mediante \texttt{desom.cli.generate\_paper\_figures} sobre la corrida \texttt{prueba500} ($438$ galaxias, $39\,871$ \textit{baxels}). Para evitar dependencia de un ajuste \texttt{pPXF} externo no incluido en el repositorio público, se implementó en \texttt{compute\_physical\_parameters} (\texttt{spectral\_plots.py}) un conjunto calibrado de diagnósticos espectrales directos a partir del salto $D_{4000}$ de Balogh et al.\ (1999), pendiente del continuo ($7400\text{--}7800\,\text{\AA}$ vs.\ $4400\text{--}4700\,\text{\AA}$), ancho equivalente $\text{EW}(\text{H}\alpha)$, decremento de Balmer $\text{H}\alpha/\text{H}\beta$ corregido por absorción estelar y distancia perpendicular con signo a la curva de Kauffmann et al.\ (2003) en el diagrama BPT.
+
+% --- Figura 1 ---
+\subsection{Figura 1: Espectros Normalizados Representativos ($S_1\text{--}S_9$)}
+\textbf{Cómo se construyó:} El módulo \texttt{spectral\_plots.py} (\texttt{pick\_sample\_indices} y \texttt{plot\_figure\_1\_normalized\_spectra}) filtra espectros libres de picos residuales en $\lambda > 8000\,\text{\AA}$, selecciona $9$ espectros pertenecientes a $9$ nodos distintos de DESOM-1 que cubren percentiles extremos e intermedios de edad estelar ($S_1\text{--}S_3$), metalicidad ($S_4\text{--}S_5$), enrojecimiento nebular $E(B-V)_{\text{gas}}$ ($S_6\text{--}S_7$) y distancia BPT ($S_8\text{--}S_9$), y ubica dinámicamente las leyendas para no obstruir la traza espectral.\\[4pt]
+\textbf{Interpretación física:} Ilustra la enorme diversidad espectral contenida en MaNGA tras normalizar el continuo en $[4050, 4150]\,\text{\AA}$. Se aprecia la transición entre poblaciones jóvenes con líneas intensas de $[\text{O\,\textsc{ii}}]\,3727$, $\text{H}\beta$, $[\text{O\,\textsc{iii}}]\,5007$, $\text{H}\alpha$ y $[\text{N\,\textsc{ii}}]\,6584$ ($S_1, S_5, S_6, S_9$, $\log\text{Age} \approx 9.01\,\text{yr}$, $d_{\text{BPT}} = -0.2150$) frente a poblaciones viejas rojas dominadas por absorción estelar y fuerte salto $D_{4000}$ ($S_3$, $\log\text{Age} = 9.94\,\text{yr}$), así como un espectro con enrojecimiento nebular severo ($S_7$, $E(B-V)_{\text{gas}} = 0.658$) y otro con ionización tipo AGN/Seyfert donde $[\text{O\,\textsc{iii}}]/\text{H}\beta$ y $[\text{N\,\textsc{ii}}]/\text{H}\alpha$ superan ampliamente la curva de Kauffmann et al.\ ($S_8$, $d_{\text{BPT}} = +0.763$).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.76\textwidth]{figure_1_normalized_spectra.png}
+  \caption{Réplica de la Figura 1: nueve espectros \textit{baxel} normalizados ($S_1\text{--}S_9$) seleccionados en distintos nodos de DESOM-1 mostrando la variación en edad estelar, metalicidad, extinción por polvo y diagnóstico BPT.}
+  \label{fig:fig1}
+\end{figure}
+
+% --- Figura 3 ---
+\subsection{Figura 3: Malla $15\times 15$ de Prototipos Espectrales Decodificados (DESOM-1)}
+\textbf{Cómo se construyó:} Se extraen los $225$ vectores prototipo $\mathbf{m}_k \in \mathbb{R}^{256}$ de la capa SOM de DESOM-1 y se pasan por el decodificador $D_{\mathbf{W}_d}(\mathbf{m}_k)$ (\texttt{plot\_figure\_desom1\_prototypes}). Cada celda sigue la convención de coordenadas del artículo $(x, y) \in [1, 15]^2$ con $(1,1)$ en la esquina inferior izquierda. Los $9$ nodos correspondientes a los BMU de $S_1\text{--}S_9$ se destacan con marco negro.\\[4pt]
+\textbf{Interpretación física:} Demuestra que DESOM-1 organiza suavemente la variedad continua de espectros galácticos en un plano bidimensional: la región izquierda y esquina inferior izquierda ($x \le 6$) agrupa espectros con continuo azulado y emisión nebular intensa (alta formación estelar); la franja derecha ($x \ge 12$) concentra espectros pasivos rojos sin emisión; y la zona de transición intermedia ($x \approx 7\text{--}12$) exhibe espectros compuestos y con emisión de ionización dura/enrojecida. La ubicación ordenada de $S_1\text{--}S_9$ confirma la preservación topológica.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figure_3_desom1_prototypes_15x15.png}
+  \caption{Réplica de la Figura 3: prototipos espectrales decodificados de DESOM-1 ($15\times 15$). Las cajas negras señalan las posiciones exactas de $S_1\text{--}S_9$ de la Figura~\ref{fig:fig1}.}
+  \label{fig:fig3}
+\end{figure}
+
+% --- Figura 4 ---
+\subsection{Figura 4: Plantillas Espectrales Co-adicionadas por Nodo}
+\textbf{Cómo se construyó:} En \texttt{generate\_figure\_4\_coadded\_templates} (\texttt{paper\_figures.py}) se asignan los $39\,871$ espectros a su nodo BMU y se promedian los espectros reales asignados a tres nodos bien poblados ($\ge 40$ espectros): máxima $\text{EW}(\text{H}\alpha)$ arriba (\texttt{node (2, 1)}), régimen compuesto intermedio al centro (\texttt{node (10, 8)}) y máximo $D_{4000}$ abajo (\texttt{node (15, 11)}).\\[4pt]
+\textbf{Interpretación física:} Cada nodo de DESOM-1 actúa como una \emph{plantilla compuesta empírica} de altísima relación señal a ruido lista para comparar espectros nuevos sin depender de bibliotecas de poblaciones estelares simples (SSP). Se distinguen nítidamente líneas débiles de absorción metálica (como el triplete de Mg\,b en $\sim 5175\,\text{\AA}$, Na\,D en $5895\,\text{\AA}$ y bandas de TiO) en \texttt{node (15, 11)}, frente a la secuencia completa de Balmer y líneas prohibidas en \texttt{node (2, 1)}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figure_4_coadded_templates.png}
+  \caption{Réplica de la Figura 4: espectros plantilla promedio (\textit{co-added}) correspondientes a tres nodos contrastantes de DESOM-1 (emisión intensa, compuesto/intermedio y pasivo).}
+  \label{fig:fig4}
+\end{figure}
+
+% --- Figura 5 ---
+\subsection{Figura 5: Mapas de Parámetros Físicos sobre DESOM-1}
+\textbf{Cómo se construyó:} En \texttt{generate\_figures\_5\_and\_6\_physical\_parameters} se proyecta la mediana por nodo de seis cantidades derivadas únicamente de los espectros asignados a cada nodo (con enmascaramiento de $S/N > 2$ en líneas para $\text{sSFR}$ y $d_{\text{BPT}}$ cuando hay $\ge 5$ espectros válidos, y recorte a $3\sigma$ en $E(B-V)_{\text{gas}}$).\\[4pt]
+\textbf{Interpretación física:} Aunque DESOM-1 jamás recibió etiquetas físicas durante su entrenamiento no supervisado, todos los parámetros muestran gradientes suaves y coherentes: $\log(M_*/L_r)$ y $\log\text{Age}$ aumentan monotónicamente desde la esquina inferior izquierda ($\sim -1.2$, $\sim 8.8\,\text{yr}$) hacia la franja derecha pasiva ($\sim +1.2$, $\sim 10.0\,\text{yr}$); $[\text{M/H}]$ muestra mayor enriquecimiento metálico en espectros pasivos y variabilidad en regiones activas; $E(B-V)_{\text{gas}}$ permanece cercano a cero en nodos pasivos y alcanza máximos ($\sim 0.35\text{--}0.6$) en los bordes con emisión enrojecida; $\text{sSFR}$ domina abajo a la izquierda ($\sim -9.8\,\text{yr}^{-1}$) y cae a $\sim -12.5\,\text{yr}^{-1}$ en la zona pasiva; y $d_{\text{BPT}}$ separa regiones H\,\textsc{ii} de formación estelar ($d_{\text{BPT}} < 0$) de regiones compuestas, AGN y LINER ($d_{\text{BPT}} > 0$).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth]{figure_5_desom1_physical_parameters.png}
+  \caption{Réplica de la Figura 5: distribución de las medianas por nodo en DESOM-1 para seis parámetros astrofísicos clave (con $d_{\text{BPT}}$ con signo respecto a Kauffmann et al.\ 2003).}
+  \label{fig:fig5}
+\end{figure}
+
+% --- Figura 6 ---
+\subsection{Figura 6: Distribuciones Empíricas de $\log(M_*/L_r)$ dentro de Nodos}
+\textbf{Cómo se construyó:} Se comparan histogramas achurados (\texttt{\_plt\_hist\_paper}) con líneas verticales de mediana para dos pares de nodos bien poblados ($\ge 150$ espectros): arriba dos nodos en extremos opuestos del mapa (\texttt{node (15, 11)} vs.\ \texttt{node (1, 1)}), y abajo dos nodos contiguos en la zona de transición (\texttt{node (10, 10)} vs.\ \texttt{node (10, 9)}).\\[4pt]
+\textbf{Interpretación física:} Valida que cada nodo proporciona una función de distribución de probabilidad empírica $P(\theta \mid \mathbf{z}_i)$ análoga a un \textit{bootstrap} bayesiano, no solo un valor puntual. Los nodos opuestos exhiben distribuciones completamente disjuntas ($\sim +1.18$ vs.\ $\sim -1.25$), mientras que los nodos vecinos presentan un traslape natural entre poblaciones intermedias manteniendo aun así medianas diferenciables ($\sim +0.62$ vs.\ $\sim +0.32$), demostrando que DESOM-1 resuelve gradientes físicos finos.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.76\textwidth]{figure_6_parameter_histograms.png}
+  \caption{Réplica de la Figura 6: distribuciones de $\log(M_*/L_r)$ para dos nodos muy separados (arriba) y dos nodos espacialmente adyacentes en el borde de transición (abajo).}
+  \label{fig:fig6}
+\end{figure}
+
+% --- Figura 7 + Extra ---
+\subsection{Figura 7 y Muestra de Huellas 2D: Huella Espectral Resuelta de una Galaxia}
+\textbf{Cómo se construyó:} Para la galaxia con mayor número de \textit{baxels} de la muestra (\texttt{8138-12704}), \texttt{plot\_single\_galaxy\_fingerprint} (\texttt{fingerprint\_plots.py}) calcula el radio galactocéntrico proyectado de cada \textit{baxel} a partir de \texttt{all\_baxels.ecsv} normalizado por el radio efectivo $R_e$ (\texttt{nsa\_elpetro\_th50\_r} en \texttt{drpall}). Cada nodo ocupado se enmarca con el conteo de \textit{baxels} arriba y su prototipo coloreado por $R/R_e$ medio usando la escala invertida \texttt{jet\_r} (rojo en el centro, azul en las afueras); los nodos vacíos muestran \texttt{0} en gris claro. Adicionalmente, \texttt{extra\_sample\_fingerprints.png} visualiza $16$ huellas normalizadas.\\[4pt]
+\textbf{Interpretación física:} La huella de \texttt{8138-12704} revela la historia espacial resuelta de la galaxia sin haber entrenado con coordenadas espaciales: los \textit{baxels} nucleares a bajos radios ($R/R_e \approx 0.15\text{--}0.3$, rojo/naranja) se agrupan en la región centro-derecha (espectros más viejos/compuestos), mientras que a radios intermedios y externos ($R/R_e \approx 0.6\text{--}1.1$, verde/azul) aparecen acumulaciones separadas en los sectores de formación estelar intensa (arriba-izquierda y centro-inferior), patrón característico de un disco con gradiente radial de edad estelar y episodios recientes de formación estelar periférica.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.56\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figure_7_fingerprint_8138-12704.png}
+    \caption{Huella de la galaxia \texttt{8138-12704} coloreada por $R/R_e$.}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.42\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{extra_sample_fingerprints.png}
+    \caption{Muestra de $16$ huellas normalizadas $15\times 15$.}
+  \end{subfigure}
+  \caption{Réplica de la Figura 7 (izquierda) y visualización auxiliar de huellas normalizadas que alimentan a DESOM-2 (derecha).}
+  \label{fig:fig7}
+\end{figure}
+
+% --- Figuras 9 y 10 ---
+\subsection{Figuras 9 y 10: Ocupación y Prototipos de Galaxias en DESOM-2 ($10\times 10$)}
+\textbf{Cómo se construyó:} En \texttt{galaxy\_map\_plots.py} se asignan las $438$ galaxias a su nodo ganador en DESOM-2 para graficar el mapa de conteos (\texttt{plot\_desom2\_node\_counts}, Figura~9) y se decodifican los $100$ prototipos $\mathbf{m}^{(2)}_k \in \mathbb{R}^{128}$ a huellas de $15\times 15$ (\texttt{plot\_desom2\_galaxy\_grid}, Figura~10), junto con el mapa auxiliar del promedio real de huellas asignadas por nodo (\texttt{extra\_desom2\_node\_mean\_fingerprints.png}).\\[4pt]
+\textbf{Interpretación física:} La Figura~9 muestra una ocupación distribuida a lo largo de la grilla $10\times 10$ (mediana $4.0$ galaxias/nodo, máximo $15$, solo $6$ nodos sin BMU directo debido al tamaño piloto $N=438$). En la Figura~10, los prototipos decodificados muestran la transición topológica de las huellas galácticas: los nodos del lado derecho activan únicamente la franja pasiva derecha de DESOM-1 (galaxias con poblaciones estelares homogéneas y evolución tranquila), mientras que los nodos izquierdos activan las regiones de líneas de emisión o múltiples zonas simultáneamente (galaxias con discos activos o historias de formación estelar complejas).
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.44\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figure_9_desom2_node_counts.png}
+    \caption{Ocupación de galaxias por nodo (Fig.\ 9).}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.53\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{figure_10_desom2_galaxy_grid_10x10.png}
+    \caption{Prototipos decodificados $10\times 10$ (Fig.\ 10).}
+  \end{subfigure}
+  \caption{Réplicas de las Figuras 9 y 10 de DESOM-2: densidad de asignación galáctica (izquierda) y diversidad de huellas prototipo aprendidas (derecha).}
+  \label{fig:fig9_10}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.62\textwidth]{extra_desom2_node_mean_fingerprints.png}
+  \caption{Gráfico auxiliar (\texttt{extra\_desom2\_node\_mean\_fingerprints.png}): huella promedio de las galaxias reales asignadas a cada nodo de DESOM-2.}
+  \label{fig:extra_d2_mean}
+\end{figure}
+
+% --- Figuras 11 y 12 ---
+\subsection{Figuras 11 y 12: Imágenes Ópticas SDSS y Escrutinio Morfológico por Nodo}
+\textbf{Cómo se construyó:} La función \texttt{generate\_figures\_11\_and\_12\_optical\_images} descarga recortes ópticos a color desde SDSS SkyServer DR16 (\texttt{ra}, \texttt{dec} de \texttt{drpall}). Para la Figura~11 se selecciona una galaxia representativa por cada uno de los $100$ nodos (respaldada por la más cercana en espacio latente en los $6$ nodos sin BMU directo). Para la Figura~12 se escogen tres nodos contrastantes con $\ge 5$ miembros: uno dominado por alto índice de Sérsic $n$, uno de mínima relación axial $b/a$ (discos de canto) y uno espiral tardío de bajo $n$ y alto $b/a$, mostrando $12$ galaxias por nodo en bloques de $4\times 3$.\\[4pt]
+\textbf{Interpretación física:} A pesar de que DESOM-1 y DESOM-2 jamás recibieron imágenes, colores fotométricos ni parámetros estructurales, la Figura~11 evidencia una clara segregación morfológica: las galaxias espirales azules vistas de frente se concentran en la esquina inferior izquierda, los discos inclinados o de canto se agrupan en el sector izquierdo/superior-izquierdo y las galaxias elípticas y lenticulares rojas dominan la mitad derecha. La Figura~12 confirma que las galaxias agrupadas dentro de un mismo nodo comparten morfología e inclinación coherentes (\texttt{Node (4, 6)} elípticas/lenticulares tempranas, \texttt{Node (1, 7)} discos altamente inclinados, \texttt{Node (1, 1)} espirales azules abiertas).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\textwidth]{figure_11_optical_galaxy_grid_10x10.png}
+  \caption{Réplica de la Figura 11: mosaico óptico SDSS de $10\times 10$ con una galaxia representativa por cada nodo de DESOM-2.}
+  \label{fig:fig11}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figure_12_node_morphology_zoom.png}
+  \caption{Réplica de la Figura 12: inspección detallada de $12$ galaxias en tres nodos contrastantes de DESOM-2 (\texttt{Node (4, 6)}, \texttt{Node (1, 7)} y \texttt{Node (1, 1)}).}
+  \label{fig:fig12}
+\end{figure}
+
+% --- Figuras 13 y 14 ---
+\subsection{Figuras 13 y 14: Proporciones Morfológicas y Parámetros de Sérsic ($n$, $b/a$)}
+\textbf{Cómo se construyó:} Para \textbf{Figura 13} (\texttt{generate\_figure\_13\_morphology}) se combina la información estructural de \texttt{drpall} (\texttt{nsa\_sersic\_n}, \texttt{nsa\_sersic\_ba}) con la fracción pasiva espectral de DESOM-1 de cada galaxia para clasificar los tipos morfológicos (\textit{Elliptical}, \textit{Lenticular}, \textit{Irr}, \textit{Sa}, \textit{Sb}, \textit{Sc}), usando una escala compartida $[0.0, 0.6]$. Para \textbf{Figura 14} (\texttt{generate\_figure\_14\_sersic\_ba}) se mapean el índice de Sérsic $n$ (\texttt{jet}) y la relación axial $b/a$ (\texttt{Blues\_r}). En ambos mapas, para mitigar la varianza estadística propia de $N=438$ galaxias en $100$ celdas, los nodos con pocos miembros combinan sus galaxias BMU con las $k=10\text{--}12$ galaxias más próximas en el espacio latente de DESOM-2 ponderadas por decaimiento exponencial.\\[4pt]
+\textbf{Interpretación física:} La Figura~13 reproduce la topografía morfológica del artículo: las galaxias elípticas (\textit{Elliptical}) se concentran intensamente en la esquina inferior derecha y borde derecho; las lenticulares (\textit{Lenticular}) bordean la transición derecha; las irregulares (\textit{Irr}) aparecen de forma escasa en el borde izquierdo; y la secuencia de espirales (\textit{Sa} $\to$ \textit{Sb} $\to$ \textit{Sc}) migra progresivamente hacia el cuadrante izquierdo e inferior izquierdo. En la Figura~14, el índice de Sérsic $n$ crece suavemente de $n \approx 1.5$ (discos exponenciales a la izquierda) a $n \approx 5.5$ (esferoides tipo de Vaucouleurs a la derecha), mientras que $b/a$ identifica claramente una franja de galaxias muy inclinadas/de canto ($b/a \approx 0.35\text{--}0.45$, azul oscuro en la zona media-izquierda $(1\text{--}4, 6\text{--}8)$) frente a galaxias más redondeadas o vistas de cara ($b/a \approx 0.7\text{--}0.8$).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth]{figure_13_desom2_morphology_proportions.png}
+  \caption{Réplica de la Figura 13: proporción de tipos morfológicos por nodo sobre DESOM-2 con escala de color compartida.}
+  \label{fig:fig13}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\textwidth]{figure_14_desom2_sersic_ba.png}
+  \caption{Réplica de la Figura 14: distribución media suavizada en espacio latente del índice de Sérsic $n$ (izquierda) y relación de ejes $b/a$ (derecha) sobre DESOM-2.}
+  \label{fig:fig14}
+\end{figure}
+
+% ============================================================================
+% SECCIÓN 5: COMPARACIÓN CRÍTICA CON EL PAPER ORIGINAL
+% ============================================================================
+\section{Comparación Crítica: \textit{Teimoorinia et al.\ (2021)} vs.\ Nuestra Implementación}
+
+Aunque nuestra implementación mantiene total compatibilidad arquitectónica con los modelos del artículo original, incorpora correcciones metodológicas e ingenieriles importantes documentadas en el Cuadro~\ref{tab:comparison} y en las métricas observadas en el conjunto de prueba de \texttt{prueba500} (Cuadro~\ref{tab:metrics}).
+
+\begin{table}[H]
+\centering
+\caption{Comparación técnica y metodológica entre el artículo original y la implementación actual.}
+\label{tab:comparison}
+\small
+\begin{tabularx}{\textwidth}{>{\bfseries}lXX}
+\toprule
+Aspecto & Artículo Original (Teimoorinia et al.\ 2021) & Implementación \texttt{MaNGA\_DESOM} \\
+\midrule
+Muestra analizada & $4609$ galaxias ($4682$ cubos), $1\,170\,539$ \textit{baxels} finales. & Piloto validado con $500$ galaxias ($438$ retenidas), $39\,871$ \textit{baxels}; parametrizable hasta $4609$. \\
+Partición Train/Val/Test & \texttt{spectrum}: baraja \textit{baxels} individuales ($782\,389$ train / $300\,000$ test). Permite fuga espacial entre espectros de una misma galaxia. & Configurable (\texttt{--split-mode galaxy | spectrum}). El modo \texttt{galaxy} ($70/15/15\%$) elimina por completo el \textit{data leakage}. \\
+Distancia en grilla SOM & Aproximación en \texttt{DESOM.py}: $|a-b| // W + |\Delta c|$ (inexacta entre filas contiguas cercanas en índice plano). & Configurable (\texttt{--map-distance manhattan | paper}). El modo \texttt{manhattan} implementa $|\Delta r| + |\Delta c|$ exacta. \\
+Etiquetado físico & Ajuste completo \texttt{pPXF} con plantillas E-MILES y catálogo visual de Hernández-Toledo et al.\ (2010). & Proxies espectrales calibrados + parámetros estructurales \texttt{drpall} (\texttt{nsa\_sersic\_n}, \texttt{b/a}) + fracción pasiva DESOM-1. \\
+Baja estadística DESOM-2 & Promedio directo por nodo ($\sim 46$ galaxias/nodo). & Suavizado por núcleo exponencial en espacio latente ($k = 10\text{--}12$ vecinos) para estabilizar nodos con $0\text{--}1$ BMU. \\
+Ingeniería y ejecución & Notebooks aislados y scripts secuenciales en Keras/TF1. & Paquete modular, multiprocesamiento \texttt{spawn} en Etapa 1, memoria adaptativa GPU/CPU, pruebas \texttt{pytest} ($19/19$) y Dashboard web interactivo. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Métricas cuantitativas registradas en el conjunto de prueba de la corrida \texttt{prueba500} (\texttt{desom1\_test\_metrics.json} y \texttt{desom2\_test\_metrics.json}).}
+\label{tab:metrics}
+\small
+\begin{tabular}{lcc}
+\toprule
+Métrica & \textbf{DESOM-1} ($15\times 15$) & \textbf{DESOM-2} ($10\times 10$) \\
+\midrule
+Muestras en conjunto de prueba ($N_{\text{test}}$) & $5\,982$ espectros & $64$ galaxias \\
+Error cuadrático medio de reconstrucción ($\text{MSE}_{\text{test}}$) & $0.001829$ & $0.007090$ \\
+Nodos ocupados en evaluación & $221 / 225$ ($225/225$ total) & $41 / 100$ ($94/100$ total) \\
+Error de cuantización latente ($Q_{\text{lat}}$) & $0.005898$ & $0.013912$ \\
+Error topográfico latente ($T_{\text{lat}}$) & $0.4398$ & $0.6719$ \\
+Error de cuantización en espacio original ($Q_{\text{orig}}$) & $25.053$ & $1.323$ \\
+Error topográfico en espacio original ($T_{\text{orig}}$) & $0.4961$ & $0.7813$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Es notable que en \textbf{DESOM-1} con apenas $\sim 3.4\%$ de los espectros totales del artículo ($39\,871$ vs.\ $1.17\times 10^6$), los $225$ nodos se pueblan al $100\%$ (mediana de $175$ espectros/nodo) con un $\text{MSE}_{\text{test}} = 0.00183$, recuperando la misma topología espectral de la Figura~3 y Figura~5 del artículo. En \textbf{DESOM-2}, el error topográfico mayor ($T_{\text{lat}} = 0.67$) es consecuencia directa de entrenar $100$ prototipos con solo $\sim 374$ huellas de entrenamiento/validación ($\sim 3.7$ galaxias/nodo frente a $\sim 37$ en el artículo), brecha que nuestro suavizado en espacio latente compensa visualmente en las Figuras~11, 13 y 14.
+
+% ============================================================================
+% SECCIÓN 6: POTENCIAL Y EXTENSIÓN A GALAXIAS SUBMILIMÉTRICAS (SMGs) A ALTO z
+% ============================================================================
+\section{Potencial Científico y Proyección hacia Galaxias Submilimétricas a Alto Redshift}
+
+En la Sección~2 de Teimoorinia et al.\ (2021), los autores señalan explícitamente que, gracias a la invarianza traslacional de las capas convolucionales 1D, no es estrictamente necesario descorrer los espectros al marco en reposo, dejando la demostración de \textbf{invarianza al corrimiento al rojo} como trabajo futuro. Esta apertura enlaza directamente con el estudio de \textbf{galaxias submilimétricas (SMGs)} y galaxias formadoras de estrellas polvosas (DSFGs) a alto corrimiento al rojo ($z \sim 1\text{--}6$):
+
+\begin{enumerate}
+  \item \textbf{Estimación Probabilística de Redshift $P(z \mid \text{nodo})$ en el Marco del Observador:}
+  En SMGs observadas en el óptico/NIR/FIR/sub-mm, la enorme atenuación por polvo ($A_V \gg 1$) reduce la $S/N$ y genera fuertes degeneracias entre $z$, edad y temperatura del polvo $T_{\text{dust}}$. Alimentando a \texttt{DESOM-1} con espectros o distribuciones espectrales de energía (SEDs) en el \emph{marco del observador}, la red aprende simultáneamente la posición desplazada de quiebres (Lyman, Balmer/$D_{4000}$, pico de polvo a $\sim 100\,\mu\text{m}$ en reposo) y líneas de emisión (como $[\text{C\,\textsc{ii}}]\,158\,\mu\text{m}$ o transiciones de $\text{CO}$), entregando para cada nuevo objeto la distribución empírica completa $P(z \mid \text{nodo})$, capaz de capturar soluciones multimodales o degeneradas.
+  \item \textbf{\textit{Redshifting} Sintético desde Análogos Locales de MaNGA:}
+  Los nodos de alta formación estelar y alto enrojecimiento identificados en nuestra Figura~5b y Figura~5e constituyen análogos locales de regiones estelares polvosas. Tomando estos espectros de MaNGA con propiedades físicas conocidas (\textit{ground truth}), desplazándolos sintéticamente a $z \in [0.1, 3.0]$ y degradando su $S/N$ y extinción, puede cuantificarse con precisión el umbral mínimo de $S/N$ bajo el cual \texttt{DESOM-1} recupera tanto $z$ como $\text{sSFR}$ y $E(B-V)$.
+  \item \textbf{Emulador Ultrarrápido de Ajuste de SEDs (\texttt{CIGALE}/\texttt{MAGPHYS}):}
+  Al igual que DESOM-1 acelera en $\sim 10^3\times$ el mapeo frente a \texttt{pPXF}, puede entrenarse sobre bibliotecas de SEDs pan-cromáticas para SMGs (o catálogos multi-banda como COSMOS2020 / AS2UDS / ALESS) para inferir distribuciones posteriores empíricas de $z_{\text{phot}}$, luminosidad infrarroja $L_{\text{IR}}$, tasa de formación estelar $\text{SFR}$, masa de polvo $M_{\text{dust}}$ y temperatura $T_{\text{dust}}$.
+  \item \textbf{Huellas Resueltas (DESOM-2) para Cubos ALMA y JWST NIRSpec IFU:}
+  Con la resolución espacial sub-arcosegundo de ALMA (líneas de $[\text{C\,\textsc{ii}}]$ y $\text{CO}$) y JWST NIRSpec IFU en galaxias a $z > 2$, el esquema secuencial \texttt{Voronoi} $\to$ \texttt{DESOM-1} $\to$ \texttt{DESOM-2} permite clasificar de forma no supervisada si una SMG presenta cinemática/excitación homogénea de disco rotante o múltiples regiones activas separadas indicativas de fusiones mayores (\textit{major mergers}).
+\end{enumerate}
+
+% ============================================================================
+% APÉNDICES
+% ============================================================================
+\appendix
+
+\section{Anexo de Variables Matemáticas, Tensores e Hiperparámetros}
+
+\begin{longtable}{>{\ttfamily}p{3.6cm} p{3.2cm} p{8.0cm}}
+\caption{Variables, tensores e hiperparámetros principales del sistema \texttt{MaNGA\_DESOM}.} \\
+\toprule
+\normalfont\textbf{Variable / Símbolo} & \textbf{Dimensión / Valor} & \textbf{Descripción} \\
+\midrule
+\endfirsthead
+\toprule
+\normalfont\textbf{Variable / Símbolo} & \textbf{Dimensión / Valor} & \textbf{Descripción} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+X ($\mathbf{x}_i$) & $(N, 4544)$ & Matriz de espectros \textit{baxel} normalizados en reposo $[3650, 8950]\,\text{\AA}$. \\
+wave\_rest ($\lambda$) & $(4544,)$ & Centros geométricos de los $4544$ canales logarítmicos en reposo ($\text{\AA}$). \\
+z ($\mathbf{z}_i$) & $(N, 256)$ / $(N_g, 128)$ & Representación en el cuello de botella latente de DESOM-1 y DESOM-2. \\
+prototypes ($\mathbf{m}_k$) & $(225, 256)$ / $(100, 128)$ & Vectores prototipo entrenables de la capa SOM en el espacio latente. \\
+gamma ($\gamma$) & $5{\times}10^{-4}$ / $8{\times}10^{-6}$ & Peso relativo de la pérdida topológica $\mathcal{L}_{\text{SOM}}$ frente a $\mathcal{L}_{\text{rec}}$. \\
+lr & $5{\times}10^{-5}$ / $10^{-4}$ & Tasa de aprendizaje del optimizador Adam en DESOM-1 y DESOM-2. \\
+iterations & $65\,000$ / $40\,000$ & Pasos totales de entrenamiento en DESOM-1 y DESOM-2. \\
+som\_iterations & $50\,000$ / $35\,000$ & Iteraciones durante las cuales $T(t)$ enfría desde $T_{\max}$ hasta $T_{\min}$. \\
+Tmax, Tmin & $[15.0, 0.7]$ / $[15.0, 0.5]$ & Temperaturas inicial y final del núcleo gaussiano de vecindad SOM. \\
+map\_distance & \texttt{manhattan} / \texttt{paper} & Métrica de distancia en la grilla 2D entre la BMU y el nodo $k$. \\
+counts ($\mathbf{C}_g$) & $(N_g, 15, 15)$ & Conteo crudo de \textit{baxels} de la galaxia $g$ asignados a cada nodo DESOM-1. \\
+fingerprints ($\mathbf{F}_g$) & $(N_g, 15, 15, 1)$ & Huella dactilar normalizada (clip $99.9\%$ + MinMax nodo + MinMax galaxia). \\
+f\_cov ($f_{\text{cov}}$) & $[1.0, 4.2]$ & Factor de covarianza espacial de Law et al.\ (2016) para $n$ \textit{spaxels}. \\
+target\_sn & $20.0$ & Relación señal a ruido objetivo de la teselación de Voronoi. \\
+min\_baxel\_sn & $10.0$ & Umbral mínimo de $S/N$ para aceptar un \textit{baxel} en el conjunto de datos. \\
+seed & $20261002$ & Semilla fija para garantizar reproducibilidad en selección y partición. \\
+\end{longtable}
+
+\section{Glosario de Parámetros Astrofísicos}
+
+\begin{longtable}{>{\bfseries}p{3.4cm} p{2.4cm} p{9.0cm}}
+\caption{Parámetros físicos derivados y estructurales mapeados en las figuras.} \\
+\toprule
+\textbf{Parámetro} & \textbf{Unidades} & \textbf{Definición e Interpretación Física} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Parámetro} & \textbf{Unidades} & \textbf{Definición e Interpretación Física} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+$z$ (Redshift) & Adimensional & Corrimiento al rojo cosmológico $\lambda_{\text{obs}}/\lambda_{\text{rest}} - 1$. En MaNGA DR15: $0 < z < 0.15$. \\
+$D_{4000}$ & Adimensional & Índice del salto a $4000\,\text{\AA}$ (cociente de flujo medio entre $[4000,4100]\,\text{\AA}$ y $[3850,3950]\,\text{\AA}$); trazador directo de la edad estelar media. \\
+$\log(M_*/L_r)$ & $\log(M_\odot/L_\odot)$ & Logaritmo de la razón masa estelar a luminosidad en la banda $r$. Mayor en poblaciones viejas pasivas ($\sim +1$) y menor en poblaciones jóvenes ($\sim -1$). \\
+$E(B-V)_{\text{gas}}$ & $\text{mag}$ & Exceso de color nebular estimado a partir del decremento de Balmer ($\text{H}\alpha/\text{H}\beta$ frente al valor intrínseco de Caso~B $=2.86$). Trazador de extinción por polvo. \\
+$\log\text{Age}$ & $\log(\text{yr})$ & Logaritmo de la edad estelar media ($\sim 8.8\text{--}10.0\,\text{yr}$). \\
+$[\text{M/H}]$ & $\text{dex}$ & Metalicidad estelar total en escala logarítmica relativa al Sol. \\
+$\text{sSFR}$ & $\log(\text{yr}^{-1})$ & Tasa específica de formación estelar ($\text{SFR}/M_*$), trazada por $\text{EW}(\text{H}\alpha)$ y $D_{4000}$. \\
+$d_{\text{BPT}}$ & $\text{dex}$ & Distancia perpendicular con signo al límite de Kauffmann et al.\ (2003) en el plano $[\text{O\,\textsc{iii}}]/\text{H}\beta$ vs.\ $[\text{N\,\textsc{ii}}]/\text{H}\alpha$. Valores $<0$ indican formación estelar pura; $>0$ indican emisión compuesta o AGN/LINER. \\
+$R/R_e$ & Adimensional & Distancia galactocéntrica normalizada por el radio efectivo (\texttt{nsa\_elpetro\_th50\_r}), medida donde se encierra la mitad de la luz. \\
+Índice de Sérsic $n$ & Adimensional & Parámetro de concentración del perfil radial de brillo superficial $I(R) \propto \exp[-b_n (R/R_e)^{1/n}]$: discos exponenciales $n \approx 1$, elípticas de de Vaucouleurs $n \approx 4\text{--}6$. \\
+Relación axial $b/a$ & Adimensional & Cociente entre semieje menor y mayor en la banda $r$ (\texttt{nsa\_sersic\_ba}): $b/a \to 1$ indica objetos redondos o vistos de frente (\textit{face-on}); $b/a \lesssim 0.4$ indica discos de canto (\textit{edge-on}). \\
+\end{longtable}
+
+\section{Diccionario de Abreviaciones y Acrónimos}
+
+\begin{longtable}{>{\bfseries}p{2.8cm} p{12.0cm}}
+\caption{Abreviaciones astrofísicas y computacionales empleadas en el proyecto.} \\
+\toprule
+\textbf{Acrónimo} & \textbf{Significado} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Acrónimo} & \textbf{Significado} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+AGN & \textit{Active Galactic Nucleus} (Núcleo Activo de Galaxia). \\
+ALMA & \textit{Atacama Large Millimeter/submillimeter Array}. \\
+Baxel & \textit{Binned Spaxel} (celda espacial resultante tras aplicar teselación de Voronoi). \\
+BMU & \textit{Best Matching Unit} (neurona o prototipo ganador más cercano en el SOM). \\
+BPT & Diagrama de diagnóstico nebular de Baldwin, Phillips \& Terlevich (1981). \\
+CNN / AE & \textit{Convolutional Neural Network} / \textit{Autoencoder} (Red Convolucional / Autoencoder). \\
+CVT / WVT & \textit{Centroidal Voronoi Tessellation} / \textit{Weighted Voronoi Tessellation}. \\
+DESOM & \textit{Deep Embedded Self-Organizing Map} (Mapa Auto-Organizado Profundo Embebido). \\
+DR15 / DRPall & \textit{Data Release 15} / tabla resumen oficial del \textit{Data Reduction Pipeline} de MaNGA. \\
+DSFG / SMG & \textit{Dusty Star-Forming Galaxy} / \textit{Submillimeter Galaxy} (Galaxia Submilimétrica). \\
+EW & \textit{Equivalent Width} (Ancho Equivalente de una línea espectral). \\
+IFU & \textit{Integral Field Unit} (Espectroscopía de Campo Integral). \\
+JWST & \textit{James Webb Space Telescope}. \\
+LINER & \textit{Low-Ionization Nuclear Emission-line Region}. \\
+MaNGA & \textit{Mapping Nearby Galaxies at Apache Point Observatory} (SDSS-IV). \\
+MSE & \textit{Mean Squared Error} (Error Cuadrático Medio). \\
+NSA & \textit{NASA-Sloan Atlas}. \\
+pPXF & \textit{Penalized Pixel-Fitting} (código estándar de ajuste espectral completo). \\
+SDSS & \textit{Sloan Digital Sky Survey}. \\
+SED & \textit{Spectral Energy Distribution} (Distribución Espectral de Energía). \\
+SF / SFH & \textit{Star-Forming} / \textit{Star Formation History} (Historia de Formación Estelar). \\
+$S/N$ & \textit{Signal-to-Noise Ratio} (Relación Señal a Ruido). \\
+SOM & \textit{Self-Organizing Map} (Mapa Auto-Organizado de Kohonen). \\
+Spaxel & \textit{Spatial Pixel} (elemento espacial elemental de un cubo de datos IFU). \\
+SSP & \textit{Simple Stellar Population} (Población Estelar Simple). \\
+\end{longtable}
+
+\end{document}
